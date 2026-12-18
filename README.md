@@ -77,6 +77,12 @@ The Windows installer includes the runtime: no separate Python, CUDA or FFmpeg i
 
 You can import the [synthetic transcript](fixtures/transcript.json) to explore editing without an ASR setup. Generating minutes still requires an analysis service.
 
+### If you forget to stop recording
+
+In **Settings → Recording & reminders**, choose when to show a floating reminder. By default, five minutes without detected speech starts a 60-second countdown to stop and save. Speech or **Keep recording** cancels it. Microphone-only recordings default to reminders only because remote participants may be audible only through headphones. You can change this for each recording before you start.
+
+Closing the selected window ends a window recording. For other captures, Windows also offers optional, experimental detection of calls ending in Teams, WeCom and Tencent Meeting. It uses local audio session activity and can miss a call or give a false alarm.
+
 ## Your data
 
 **The meeting library stays on your device. Model requests follow the services and permissions you configure.**

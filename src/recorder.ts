@@ -1,5 +1,10 @@
 import { t as tr } from "./i18n";
 import type { Bridge } from "../shared/types";
+import {
+  monitorSpeech,
+  type SpeechListener,
+  type SpeechMonitor,
+} from "./speech-monitor";
 export class Recorder {
   context!: AudioContext;
   node!: AudioWorkletNode;
@@ -11,11 +16,14 @@ export class Recorder {
   closed = false;
   stopping = false;
   paused = false;
+  private speech?: SpeechMonitor;
+  private stopPromise?: Promise<void>;
   acks = new Map<string, () => void>();
   constructor(
     private bridge: Bridge,
     private levels: (v: number[]) => void,
     private failure: (message: string) => void,
+    private onSpeech?: SpeechListener,
   ) {}
   async prepare(deviceId: string, system: boolean) {
     try {
@@ -58,16 +66,23 @@ export class Recorder {
         numberOfOutputs: 1,
         outputChannelCount: [1],
       });
-      this.streams.forEach((s, i) => {
-        this.context
-          .createMediaStreamSource(new MediaStream(s.getAudioTracks()))
-          .connect(this.node, 0, i);
+      const sources = this.streams.map((s, i) => {
+        const source = this.context.createMediaStreamSource(
+          new MediaStream(s.getAudioTracks()),
+        );
+        source.connect(this.node, 0, i);
         s.getAudioTracks().forEach((t) => {
           t.onended = () => this.fail(tr("录音设备已断开，已保存收到的音频。"));
           t.onmute = () =>
             this.failure(tr("音轨暂时静音：请检查设备、权限或系统休眠状态。"));
         });
+        return source;
       });
+      this.speech = await monitorSpeech(this.context, sources, this.onSpeech);
+      if (this.closed) {
+        this.speech?.dispose();
+        throw new Error(tr("已取消设备检查"));
+      }
       // The worklet outputs silence; connecting it keeps processing alive without speaker feedback.
       this.node.connect(this.context.destination);
       this.node.port.onmessage = ({ data }) => {
@@ -117,6 +132,7 @@ export class Recorder {
     });
     this.id = id;
     this.node.port.postMessage({ active: true });
+    this.speech?.setActive(true);
   }
   async active(value: boolean) {
     const token = crypto.randomUUID();
@@ -134,6 +150,7 @@ export class Recorder {
   }
   async pause() {
     await this.active(false);
+    this.speech?.setActive(false);
     await this.pending;
     this.paused = true;
   }
@@ -141,14 +158,18 @@ export class Recorder {
     await this.context.resume();
     await this.active(true);
     this.paused = false;
+    this.speech?.setActive(true);
   }
   fail(message: string) {
     if (!this.stopping) void this.stop().catch(() => this.dispose());
     this.failure(message);
   }
-  async stop() {
-    if (this.stopping) return;
+  stop(): Promise<void> {
+    return (this.stopPromise ??= this.finish());
+  }
+  private async finish() {
     this.stopping = true;
+    this.speech?.setActive(false);
     try {
       if (this.node) await this.active(false);
     } finally {
@@ -164,6 +185,7 @@ export class Recorder {
   async dispose() {
     if (this.closed) return;
     this.closed = true;
+    this.speech?.dispose();
     for (const s of this.streams)
       for (const t of s.getTracks()) {
         t.onended = null;

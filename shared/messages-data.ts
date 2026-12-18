@@ -577,6 +577,54 @@ export const messages = {
   继续: "Resume",
   暂停: "Pause",
   "■ 结束并保存": "■ Stop and save",
+  结束并保存: "Stop and save",
+  会议通话可能已结束: "Your call may have ended",
+  长时间未检测到人声: "No speech detected recently",
+  录制时间较长: "Long recording",
+  "是否继续录制？": "Keep recording?",
+  "将在 {p0} 秒后自动结束并保存。": "Recording will stop and save in {p0} s.",
+  关闭提醒并继续录制: "Dismiss and keep recording",
+  录制与防忘停: "Recording & reminders",
+  "人声检测暂不可用，请留意录制时长。":
+    "Speech detection is unavailable. Keep an eye on the recording time.",
+  "设置会自动保存，从下次录制起生效。":
+    "Changes are saved automatically and apply to your next recording.",
+  录制时显示悬浮窗: "Show floating controls while recording",
+  "可拖动、暂停或结束录制。关闭悬浮窗后，散会提醒仍会弹出。":
+    "Drag the controls to move them, pause, or stop. Reminders still appear when the floating controls are off.",
+  长时间无人讲话时提醒: "Remind me after a period without speech",
+  "在本机检测已录制音轨中的人声。没有音轨时不检测。":
+    "Speech detection runs locally on the selected audio tracks. It is off for video without audio.",
+  无人讲话时长: "Time without speech",
+  "{p0} 分钟": "{p0} min",
+  "{p0} 秒": "{p0} s",
+  "检测会议通话结束（实验性）": "Detect when a call ends (experimental)",
+  "仅适用于 Windows 桌面版 Teams、企业微信和腾讯会议。根据通话音频活动判断，可能漏报或误报。":
+    "For Teams, WeCom and Tencent Meeting desktop apps on Windows. Audio activity can give false alarms or miss a call ending.",
+  录制每满两小时提醒一次: "Remind me every two hours",
+  "仅提醒，暂停时间不计入录制时长。":
+    "Reminder only. Time spent paused does not count.",
+  无人响应时自动结束并保存: "Stop and save if I do not respond",
+  "检测到人声或点击「继续录制」可取消倒计时。通话结束提醒固定倒计时 30 秒。":
+    "Speech or Keep recording cancels the countdown. The call reminder uses a 30-second countdown.",
+  无人讲话倒计时: "Silence countdown",
+  "所选录屏窗口关闭时会结束并保存录像。":
+    "Closing the recorded window will stop and save the recording.",
+  本次允许自动结束并保存: "Allow automatic stop and save for this recording",
+  "仅录麦克风时，耳机里的远端发言可能无法被检测到。":
+    "With microphone only, remote speech in headphones may go undetected.",
+  "连续 {p0} 分钟未检测到人声后提醒，{p1} 秒内无响应将自动保存。":
+    "After {p0} min without speech, a reminder gives you {p1} s to respond before saving.",
+  "通话可能结束时提醒，30 秒内无响应将自动保存。":
+    "When a call appears to end, a reminder gives you 30 s to respond before saving.",
+  "本次仅提醒，不会因无人响应自动停止。":
+    "Reminders only for this recording. No automatic stop if you do not respond.",
+  "已在倒计时结束后自动保存录制。":
+    "The recording was saved automatically after the countdown.",
+  "所选窗口已关闭，录像已保存。":
+    "The selected window closed. Your recording was saved.",
+  "悬浮窗不可用，本次录制已改为仅在应用内提醒。":
+    "Floating controls are unavailable. This recording will use in-app reminders only.",
   "让工作区适合你的记录与阅读习惯。":
     "Adapt your workspace to the way you record and read.",
   关闭: "Close",

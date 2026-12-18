@@ -30,8 +30,8 @@ import type {
   Settings,
   VisualFrame,
 } from "../shared/types";
-import { Recorder } from "./recorder";
-import { ScreenRecorder } from "./screen-recorder";
+import { useRecording } from "./useRecording";
+import { RecordingSettings } from "./RecordingSettings";
 import { RecordPanel } from "./RecordPanel";
 import { VideoPanel } from "./VideoPanel";
 import { MediaFiles } from "./MediaFiles";
@@ -161,9 +161,6 @@ function App() {
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false),
-    [recordState, setRecordState] = useState("idle"),
-    [levels, setLevels] = useState([0, 0]),
-    [elapsed, setElapsed] = useState(0),
     [current, setCurrent] = useState(0),
     [focus, setFocus] = useState("");
   const [page, setPage] = useState<Page>("library");
@@ -248,8 +245,6 @@ function App() {
   }, [modal, page]);
   const [useVisuals, setUseVisuals] = useState(true);
   const [videoExpanded, setVideoExpanded] = useState(false);
-  const [captureName, setCaptureName] = useState("");
-  const [recordTransition, setRecordTransition] = useState(false);
   const [frameCitation, setFrameCitation] = useState<{
     meetingId: string;
     frame: VisualFrame;
@@ -259,9 +254,7 @@ function App() {
     seconds: number;
   } | null>(null);
   const player = useRef<HTMLAudioElement | HTMLVideoElement>(null),
-    modalOpener = useRef<HTMLElement | null>(null),
-    recorder = useRef<Recorder | ScreenRecorder | null>(null),
-    recordingMeeting = useRef<string | null>(null);
+    modalOpener = useRef<HTMLElement | null>(null);
   const refresh = async () => {
     const generation = ++refreshGeneration.current;
     const s = (await api.invoke({ op: "state" })) as State;
@@ -275,19 +268,13 @@ function App() {
     const timer = setInterval(() => void refresh().catch(() => {}), 2500);
     return () => clearInterval(timer);
   }, []);
-  useEffect(() => {
-    if (recordState !== "recording") return;
-    const timer = setInterval(
-      () =>
-        setElapsed((n) =>
-          recorder.current instanceof ScreenRecorder
-            ? recorder.current.elapsedSeconds
-            : n + 1,
-        ),
-      1000,
-    );
-    return () => clearInterval(timer);
-  }, [recordState]);
+  const recording = useRecording(api, state, refresh, setError, setNotice);
+  const {
+    recordState,
+    recordTransition,
+    captureName,
+    view: { elapsed, reminder, remaining },
+  } = recording;
   useEffect(() => {
     if (!modal) return;
     const previous =
@@ -485,37 +472,6 @@ function App() {
       ))}
     </div>
   );
-  const stop = async () => {
-    setRecordState("saving");
-    try {
-      await recorder.current?.stop();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      recorder.current = null;
-      setRecordState("idle");
-      await refresh();
-    }
-  };
-  useEffect(() => {
-    const listener = () => {
-      if (recorder.current) void stop();
-    };
-    window.addEventListener("meeting-stop-request", listener);
-    return () => window.removeEventListener("meeting-stop-request", listener);
-  }, []);
-  useEffect(() => {
-    const active = state?.meetings.find(
-      (m) => m.id === recordingMeeting.current,
-    );
-    if (
-      recorder.current instanceof ScreenRecorder &&
-      active?.capture &&
-      active.capture.status !== "recording" &&
-      ["recording", "paused"].includes(recordState)
-    )
-      void stop();
-  }, [state, recordState]);
   if (!state)
     return <div className="loading">{error || t("正在打开本地会议库…")}</div>;
   const activeState = {
@@ -608,7 +564,7 @@ function App() {
               <button
                 onClick={() => {
                   const active = state.meetings.find(
-                    (m) => m.id === recordingMeeting.current,
+                    (m) => m.id === recording.recordingId,
                   );
                   if (active) openMeeting(active);
                 }}
@@ -617,30 +573,45 @@ function App() {
               </button>
               <button
                 disabled={recordTransition || recordState === "saving"}
-                onClick={() => {
-                  setRecordTransition(true);
-                  void (
-                    recordState === "paused"
-                      ? recorder.current?.resume()
-                      : recorder.current?.pause()
-                  )
-                    ?.then(() =>
-                      setRecordState(
-                        recordState === "paused" ? "recording" : "paused",
-                      ),
-                    )
-                    .catch((e) => setError(e.message))
-                    .finally(() => setRecordTransition(false));
-                }}
+                onClick={() =>
+                  void recording.togglePause(recordState === "recording")
+                }
               >
                 {recordState === "paused" ? t("继续") : t("暂停")}
               </button>
               <button
                 disabled={recordState === "saving" || recordTransition}
-                onClick={() => void stop()}
+                onClick={() => void recording.stop()}
               >
                 {t("■ 结束并保存")}
               </button>
+              {recordState === "recording" &&
+                recording.view.speechUnavailable && (
+                  <span role="status">
+                    {t("人声检测暂不可用，请留意录制时长。")}
+                  </span>
+                )}
+              {recordState === "recording" && reminder && (
+                <div className="guard-alert">
+                  <strong role="status">
+                    {t(
+                      reminder === "call"
+                        ? "会议通话可能已结束"
+                        : reminder === "long"
+                          ? "录制时间较长"
+                          : "长时间未检测到人声",
+                    )}
+                  </strong>
+                  <span>
+                    {remaining === undefined
+                      ? t("是否继续录制？")
+                      : t("将在 {p0} 秒后自动结束并保存。", { p0: remaining })}
+                  </span>
+                  <button onClick={recording.keepRecording}>
+                    {t("继续录制")}
+                  </button>
+                </div>
+              )}
             </div>
           )}
           {page === "library" && (
@@ -699,6 +670,7 @@ function App() {
                 <nav className="settings-nav" aria-label={t("设置分类")}>
                   {[
                     ["services", t("服务与权限")],
+                    ["recording", t("录制与防忘停")],
                     ["templates", t("分析模板")],
                     ["language", t("语言")],
                     ["backup", t("备份与恢复")],
@@ -717,6 +689,8 @@ function App() {
                 <section className="settings-content section" key={settingsTab}>
                   {settingsTab === "templates" ? (
                     <TemplateManager templates={state.templates} run={run} />
+                  ) : settingsTab === "recording" ? (
+                    <RecordingSettings state={state} run={run} />
                   ) : settingsTab === "language" ? (
                     <LanguageSettings state={state} run={run} />
                   ) : settingsTab === "preferences" ? (
@@ -1238,7 +1212,7 @@ function App() {
               aria-label={t("关闭")}
               disabled={busy}
               onClick={() => {
-                if (modal === "record") void recorder.current?.dispose();
+                if (modal === "record") void recording.reset();
                 setModal(null);
               }}
             >
@@ -1540,37 +1514,14 @@ function App() {
             {modal === "record" && meeting && (
               <RecordPanel
                 api={api}
-                reset={async () => {
-                  await recorder.current?.dispose();
-                  recorder.current = null;
-                  setCaptureName("");
-                }}
-                onPrepare={async (options) => {
-                  await recorder.current?.dispose();
-                  const failed = (message: string) => {
-                    setError(message);
-                    if (recorder.current?.stopping) void stop();
-                  };
-                  const r = options.screen
-                    ? new ScreenRecorder(api, setLevels, failed)
-                    : new Recorder(api, setLevels, failed);
-                  recorder.current = r;
-                  setCaptureName(options.screen ? options.sourceName : "");
-                  if (r instanceof ScreenRecorder) {
-                    await r.prepare(options);
-                    return r.preview;
-                  }
-                  await r.prepare(options.deviceId, options.system);
-                  return undefined;
-                }}
-                levels={levels}
-                start={async () => {
+                preferences={recording.preferences}
+                reset={recording.reset}
+                onPrepare={recording.prepare}
+                levels={recording.levels}
+                start={async (autoStop) => {
                   setBusy(true);
                   try {
-                    await recorder.current!.start(meeting.id);
-                    recordingMeeting.current = meeting.id;
-                    setElapsed(0);
-                    setRecordState("recording");
+                    await recording.start(meeting.id, autoStop);
                     setModal(null);
                     await refresh();
                   } finally {

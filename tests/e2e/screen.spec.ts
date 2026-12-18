@@ -1,11 +1,12 @@
 import { test, expect, _electron as electron } from "@playwright/test";
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { mediaCommand } from "../../electron/video";
+import { guardDefaults } from "../../shared/recording-guard";
 
-async function startRecoveryFixture(data: string, synchronized = false) {
+async function startRecoveryFixture(data: string, audio?: "sync" | "quiet") {
   const app = await electron.launch({
     args: [".", "--lang=zh-CN"],
     env: { ...process.env, MEETING_DATA_DIR: data },
@@ -52,17 +53,21 @@ async function startRecoveryFixture(data: string, synchronized = false) {
   await page
     .getByRole("checkbox", { name: "同时录制系统声音", exact: true })
     .uncheck();
-  if (synchronized) {
+  if (audio) {
     await page
       .getByRole("checkbox", { name: "同时录制系统声音", exact: true })
       .check();
-    await page.evaluate(() => {
+    await page.evaluate((quiet) => {
+      if (quiet) {
+        const now = performance.now.bind(performance);
+        const start = now();
+        performance.now = () => start + (now() - start) * 4;
+      }
       const original = navigator.mediaDevices.getDisplayMedia.bind(
         navigator.mediaDevices,
       );
       navigator.mediaDevices.getDisplayMedia = async (options) => {
         const native = await original({ ...options, audio: false });
-        native.getTracks().forEach((t) => t.stop());
         const clock = new AudioContext();
         const output = clock.createMediaStreamDestination(),
           gain = clock.createGain(),
@@ -71,6 +76,12 @@ async function startRecoveryFixture(data: string, synchronized = false) {
         gain.gain.value = 0;
         oscillator.connect(gain).connect(output);
         oscillator.start();
+        if (quiet) {
+          await clock.resume();
+          native.addTrack(output.stream.getAudioTracks()[0]);
+          return native;
+        }
+        native.getTracks().forEach((t) => t.stop());
         const epoch = clock.currentTime + 0.5;
         for (let i = 0; i < 30; i++) {
           gain.gain.setValueAtTime(0.25, epoch + i * 2);
@@ -93,7 +104,7 @@ async function startRecoveryFixture(data: string, synchronized = false) {
           ...output.stream.getAudioTracks(),
         ]);
       };
-    });
+    }, audio === "quiet");
   }
   await page
     .getByRole("button", { name: "检查设备与权限", exact: true })
@@ -112,10 +123,57 @@ async function startRecoveryFixture(data: string, synchronized = false) {
   return { app, page, id };
 }
 
+test("quiet screen recording opens a reminder even without mini controls and finalizes playable video", async () => {
+  test.skip(process.platform !== "win32", "Windows capture");
+  const data = mkdtempSync(join(tmpdir(), "screen-quiet-"));
+  writeFileSync(
+    join(data, "settings.json"),
+    JSON.stringify({
+      recordingGuard: {
+        ...guardDefaults,
+        quietMinutes: 1,
+        countdownSeconds: 15,
+        mini: false,
+      },
+    }),
+  );
+  const { app, page } = await startRecoveryFixture(data, "quiet");
+  try {
+    await expect(page.locator(".record-banner")).toContainText("正在录屏");
+    const floating = await app.waitForEvent("window", { timeout: 27000 });
+    await expect(floating.locator("#remaining")).toContainText(
+      "秒后自动结束并保存",
+    );
+    await expect(page.locator(".record-banner")).toHaveCount(0, {
+      timeout: 15000,
+    });
+    const meeting = await page.evaluate(
+      async () => (await window.meeting.invoke({ op: "state" })).meetings[0],
+    );
+    expect(meeting.capture.status).toBe("complete");
+    expect(meeting.capture.recovered).toBeFalsy();
+    expect(meeting.video.hasAudio).toBe(true);
+    expect(meeting.video.duration).toBeGreaterThan(3);
+    await expect
+      .poll(() =>
+        page.locator("video").evaluate((v: HTMLVideoElement) => v.duration),
+      )
+      .toBeGreaterThan(3);
+  } finally {
+    await app.evaluate(({ BrowserWindow, dialog }) => {
+      dialog.showMessageBoxSync = () => 1;
+      BrowserWindow.getAllWindows()
+        .find((w) => w.getTitle() === "Recovery fixture")
+        ?.destroy();
+    });
+    await app.close();
+  }
+});
+
 test("a shared audio/video clock stays aligned through pause and resume", async () => {
   test.skip(process.platform !== "win32", "Windows capture");
   const data = mkdtempSync(join(tmpdir(), "screen-sync-"));
-  const { app, page, id } = await startRecoveryFixture(data, true);
+  const { app, page, id } = await startRecoveryFixture(data, "sync");
   try {
     await page.waitForTimeout(2200);
     await page.getByRole("button", { name: "暂停", exact: true }).click();
@@ -271,7 +329,7 @@ test("save and exit flushes the encoder before quitting", async () => {
   await app.evaluate(({ BrowserWindow, dialog }) => {
     dialog.showMessageBoxSync = () => 1;
     BrowserWindow.getAllWindows()
-      .find((w) => w.getTitle() !== "Recovery fixture")!
+      .find((w) => w.webContents.getURL().endsWith("/index.html"))!
       .close();
   });
   await exited;

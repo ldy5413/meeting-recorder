@@ -1,5 +1,10 @@
 import { t } from "./i18n";
 import type { Bridge, Meeting } from "../shared/types";
+import {
+  monitorSpeech,
+  type SpeechListener,
+  type SpeechMonitor,
+} from "./speech-monitor";
 
 export interface ScreenOptions {
   sourceId: string;
@@ -31,10 +36,13 @@ export class ScreenRecorder {
   private startedAt = 0;
   private activeMs = 0;
   private lastActive = 0;
+  private speech?: SpeechMonitor;
   constructor(
     private bridge: Bridge,
     private levels: (v: number[]) => void,
     private failure: (message: string) => void,
+    private onSpeech?: SpeechListener,
+    private onSourceEnded?: () => void,
   ) {}
   get elapsedSeconds() {
     return (
@@ -102,8 +110,17 @@ export class ScreenRecorder {
           analyser.fftSize = 1024;
           source.connect(analyser);
           source.connect(limiter);
-          return { analyser, buffer: new Float32Array(1024) };
+          return { analyser, source, buffer: new Float32Array(1024) };
         });
+        this.speech = await monitorSpeech(
+          context,
+          meters.flatMap((m) => (m ? [m.source] : [])),
+          this.onSpeech,
+        );
+        if (this.closed) {
+          this.speech?.dispose();
+          throw new Error(t("已取消设备检查"));
+        }
         this.timer = setInterval(
           () =>
             this.levels(
@@ -166,20 +183,36 @@ export class ScreenRecorder {
       };
       this.media.onerror = () =>
         this.fail(t("录像编码中断，正在恢复已保存部分"));
+      const windowEnded = () => {
+        if (
+          !this.onSourceEnded ||
+          !options.sourceId.startsWith("window:") ||
+          !this.didStart ||
+          this.preview?.getVideoTracks()[0]?.readyState !== "ended"
+        )
+          return false;
+        // Preserve the recovery path for the last encoded video chunk.
+        void this.stop(true).catch(() => {});
+        this.onSourceEnded();
+        return true;
+      };
       this.ended = new Promise((resolve) =>
         this.media!.addEventListener(
           "stop",
           () => {
             resolve();
-            if (!this.stopping) this.fail(t("录制来源已结束，正在保存录像"));
+            if (!this.stopping && !windowEnded())
+              this.fail(t("录制来源已结束，正在保存录像"));
           },
           { once: true },
         ),
       );
       this.streams.forEach((stream) =>
         stream.getTracks().forEach((track) => {
-          track.onended = () =>
-            this.fail(t("录制来源或音频设备已断开，正在保存录像"));
+          track.onended = () => {
+            if (!this.stopping && !windowEnded())
+              this.fail(t("录制来源或音频设备已断开，正在保存录像"));
+          };
           track.onmute = () => {
             if (this.id && !this.stopping)
               this.failure(
@@ -206,6 +239,7 @@ export class ScreenRecorder {
     try {
       this.media.start(1000);
       this.didStart = true;
+      this.speech?.setActive(true);
       this.startedAt = performance.now();
       this.lastActive = this.startedAt;
     } catch (error) {
@@ -223,6 +257,7 @@ export class ScreenRecorder {
     this.activeMs += performance.now() - this.lastActive;
     this.lastActive = 0;
     this.paused = true;
+    this.speech?.setActive(false);
   }
   async resume() {
     if (!this.media || this.stopping || !this.paused) return;
@@ -234,6 +269,7 @@ export class ScreenRecorder {
     await event;
     this.lastActive = performance.now();
     this.paused = false;
+    this.speech?.setActive(true);
   }
   private fail(message: string, discardPending = false) {
     this.writeFailed ||= discardPending;
@@ -244,6 +280,7 @@ export class ScreenRecorder {
   stop(interrupted = false): Promise<void> {
     if (this.stopPromise) return this.stopPromise;
     this.stopping = true;
+    this.speech?.setActive(false);
     this.stopPromise = (async () => {
       if (this.lastActive) {
         this.activeMs += performance.now() - this.lastActive;
@@ -289,6 +326,7 @@ export class ScreenRecorder {
   }
   async dispose() {
     this.closed = true;
+    this.speech?.dispose();
     if (this.timer) clearInterval(this.timer);
     for (const stream of this.streams)
       for (const track of stream.getTracks()) {

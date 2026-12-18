@@ -28,7 +28,14 @@ import {
 import { Readable } from "node:stream";
 import { z } from "zod";
 import { describeMessage, translateMessage } from "../shared/messages";
-import { resolveUiLocale } from "../shared/language";
+import { resolveUiLocale, type UiLocale } from "../shared/language";
+import {
+  guardDefaults,
+  type GuardControl,
+  type GuardView,
+} from "../shared/recording-guard";
+import { RecordingOverlay } from "./recording-overlay";
+import { watchMeetingCalls } from "./call-activity";
 import {
   RequestSchema,
   SettingsSchema,
@@ -126,6 +133,54 @@ const uiText = (text: string) =>
     resolveUiLocale(settings().uiLanguage, app.getLocale()),
     text,
   );
+// Only the current live recorder may publish controls. No media leaves the
+// recorder for either the floating window or the optional Windows probe.
+let guardOverlay: RecordingOverlay | undefined;
+let stopWatchingCalls: (() => void) | undefined;
+let guardPreferences = guardDefaults;
+let guardLocale: UiLocale;
+function closeRecordingGuard() {
+  stopWatchingCalls?.();
+  stopWatchingCalls = undefined;
+  guardOverlay?.close();
+  guardOverlay = undefined;
+  if (win && !win.isDestroyed()) win.webContents.setBackgroundThrottling(true);
+}
+function updateRecordingGuard(id: string, view: GuardView) {
+  const send = (control: GuardControl) => {
+    if (
+      guardOverlay &&
+      !win.isDestroyed() &&
+      (recording ?? screenRecording)?.id === id
+    )
+      win.webContents.send("meeting:guard", id, control);
+  };
+  if (!guardOverlay) {
+    const prefs = settings();
+    guardPreferences = prefs.recordingGuard ?? guardDefaults;
+    guardLocale = resolveUiLocale(prefs.uiLanguage, app.getLocale());
+    guardOverlay = new RecordingOverlay(
+      (action) => send({ action }),
+      () => send({ action: "unavailable" }),
+      (reason) => send({ action: "shown", reason }),
+    );
+    win.webContents.setBackgroundThrottling(false);
+  }
+  if (view.paused) {
+    stopWatchingCalls?.();
+    stopWatchingCalls = undefined;
+  } else if (guardPreferences.callDetection && !stopWatchingCalls) {
+    stopWatchingCalls = watchMeetingCalls(
+      () => send({ action: "call-ended" }),
+      () => send({ action: "call-resumed" }),
+    );
+  }
+  guardOverlay.update({
+    ...view,
+    mini: guardPreferences.mini,
+    locale: guardLocale,
+  });
+}
 function secret(kind: "key" | "asrKey") {
   const path = join(app.getPath("userData"), `${kind}.encrypted`);
   return existsSync(path) ? safeStorage.decryptString(readFileSync(path)) : "";
@@ -225,6 +280,7 @@ function mediaFile(host: string, name: string) {
 }
 function finishRecording() {
   if (!recording) return;
+  closeRecordingGuard();
   const id = recording.id;
   recording.writer.close();
   recording = null;
@@ -237,6 +293,7 @@ function finishScreenCapture(id: string, interrupted = false): Promise<void> {
   if (existing) return existing;
   const work = (async () => {
     if (screenRecording?.id === id) {
+      closeRecordingGuard();
       screenRecording.writer.close();
       powerSaveBlocker.stop(screenRecording.blocker);
       screenRecording = null;
@@ -436,6 +493,7 @@ app.whenReady().then(async () => {
         switch (r.op) {
           case "state":
             value = {
+              supportsCallDetection: process.platform === "win32",
               asrModels:
                 process.platform === "win32" ? asrModels.snapshot() : undefined,
               appVersion: app.getVersion(),
@@ -610,6 +668,10 @@ app.whenReady().then(async () => {
             break;
           case "record.stop":
             if (recording?.id === r.id) finishRecording();
+            break;
+          case "record.guard":
+            if ((recording ?? screenRecording)?.id === r.id)
+              updateRecordingGuard(r.id, r.view);
             break;
           case "screen.sources": {
             if (process.platform !== "win32")
@@ -828,7 +890,12 @@ app.whenReady().then(async () => {
           case "settings.save": {
             const oldSettings = settings();
             const serviceFields = Object.keys(SettingsSchema.shape).filter(
-              (key) => !["uiLanguage", "defaultReportLanguage"].includes(key),
+              (key) =>
+                ![
+                  "uiLanguage",
+                  "defaultReportLanguage",
+                  "recordingGuard",
+                ].includes(key),
             ) as (keyof Settings)[];
             const serviceChanged =
               serviceFields.some(
@@ -854,6 +921,10 @@ app.whenReady().then(async () => {
               }
             writeFileSync(`${settingsPath()}.tmp`, JSON.stringify(r.settings));
             renameSync(`${settingsPath()}.tmp`, settingsPath());
+            guardLocale = resolveUiLocale(
+              r.settings.uiLanguage,
+              app.getLocale(),
+            );
             break;
           }
           case "settings.test":
@@ -1022,7 +1093,10 @@ app.whenReady().then(async () => {
       dist: join(__dirname, "../dist"),
       userData: app.getPath("userData"),
       dispatch: async (input) => {
-        if ((input as { op?: string })?.op?.startsWith("screen."))
+        if (
+          (input as { op?: string })?.op === "record.guard" ||
+          (input as { op?: string })?.op?.startsWith("screen.")
+        )
           return { ok: false, error: "请在桌面应用中录屏" };
         if ((input as { op?: string })?.op !== "dev.audio.import")
           return dispatch(input);
@@ -1081,6 +1155,7 @@ app.whenReady().then(async () => {
     },
   });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("render-process-gone", () => closeRecordingGuard());
   win.webContents.on("will-navigate", (e) => e.preventDefault());
   win.on("close", (e) => {
     if (screenRecording || finalizingScreens.size) {

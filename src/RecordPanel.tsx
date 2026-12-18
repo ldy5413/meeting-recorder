@@ -1,6 +1,7 @@
 import { localizeMessage, t } from "./i18n";
 import React, { useEffect, useRef, useState } from "react";
 import type { Bridge, CaptureSource } from "../shared/types";
+import type { GuardSettings } from "../shared/recording-guard";
 export interface RecordOptions {
   screen: boolean;
   sourceId: string;
@@ -12,16 +13,18 @@ export interface RecordOptions {
 
 export function RecordPanel({
   api,
+  preferences,
   onPrepare,
   reset,
   levels,
   start,
 }: {
   api: Bridge;
+  preferences: GuardSettings;
   onPrepare: (options: RecordOptions) => Promise<MediaStream | undefined>;
   reset: () => Promise<void>;
   levels: number[];
-  start: () => Promise<void>;
+  start: (autoStop: boolean) => Promise<void>;
 }) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [options, setOptions] = useState<RecordOptions>({
@@ -33,6 +36,12 @@ export function RecordPanel({
     system: true,
   });
   const [sources, setSources] = useState<CaptureSource[]>([]);
+  const [override, setOverride] = useState<boolean>();
+  const speechReminder =
+    preferences.silence && (options.microphone || options.system);
+  const micOnly = speechReminder && options.microphone && !options.system;
+  const autoStop = override ?? (preferences.autoStop && !micOnly);
+  const callReminder = preferences.callDetection;
   const [ready, setReady] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -183,6 +192,49 @@ export function RecordPanel({
           {localizeMessage(error ?? "")}
         </p>
       )}
+      {options.screen && options.sourceId.startsWith("window:") && (
+        <p className="muted">{t("所选录屏窗口关闭时会结束并保存录像。")}</p>
+      )}
+      {(speechReminder || callReminder) && (
+        <div className="guard-preview">
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={autoStop}
+              disabled={busy}
+              onChange={(event) => setOverride(event.target.checked)}
+            />
+            {t("本次允许自动结束并保存")}
+          </label>
+          {micOnly && (
+            <small>
+              {t("仅录麦克风时，耳机里的远端发言可能无法被检测到。")}
+            </small>
+          )}
+          {autoStop ? (
+            <>
+              {speechReminder && (
+                <small>
+                  {t(
+                    "连续 {p0} 分钟未检测到人声后提醒，{p1} 秒内无响应将自动保存。",
+                    {
+                      p0: preferences.quietMinutes,
+                      p1: preferences.countdownSeconds,
+                    },
+                  )}
+                </small>
+              )}
+              {callReminder && (
+                <small>
+                  {t("通话可能结束时提醒，30 秒内无响应将自动保存。")}
+                </small>
+              )}
+            </>
+          ) : (
+            <small>{t("本次仅提醒，不会因无人响应自动停止。")}</small>
+          )}
+        </div>
+      )}
       {!ready ? (
         <button
           className="primary"
@@ -207,7 +259,7 @@ export function RecordPanel({
           disabled={busy}
           onClick={() => {
             setBusy(true);
-            void start().catch((e) => {
+            void start(autoStop).catch((e) => {
               setError(e.message);
               setBusy(false);
               setReady(false);

@@ -1,0 +1,150 @@
+:root {
+  --bg: oklch(99% 0.002 240);
+  --surface: oklch(100% 0 0);
+  --fg: oklch(18% 0.012 250);
+  --muted: oklch(54% 0.012 250);
+  --border: oklch(92% 0.005 250);
+  --accent: oklch(58% 0.18 255);
+  --recording: oklch(from var(--accent) 0.72 0.19 25);
+  --graphite: color-mix(in oklch, var(--fg) 76%, var(--muted));
+}
+body {
+  margin: 7px;
+  overflow: hidden;
+  user-select: none;
+  font:
+    14px/1.45 -apple-system,
+    BlinkMacSystemFont,
+    "SF Pro Text",
+    system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--surface);
+}
+.card,
+header,
+footer,
+button {
+  display: flex;
+  align-items: center;
+}
+.card {
+  app-region: drag;
+  background: var(--graphite);
+  border-radius: 12px;
+  box-shadow: 0 2px 7px rgb(0 0 0 / 25%);
+  padding: 4px;
+}
+header {
+  flex: 1;
+  padding-left: 10px;
+  gap: 10px;
+}
+header > svg {
+  opacity: 0.55;
+}
+header i {
+  width: 8px;
+  height: 8px;
+  background: var(--recording);
+  border-radius: 50%;
+  box-shadow: 0 0 0 4px color-mix(in oklch, var(--recording) 14%, transparent);
+}
+time {
+  font:
+    600 15px/1 ui-monospace,
+    "JetBrains Mono",
+    "SF Mono",
+    Menlo,
+    monospace;
+}
+button {
+  app-region: no-drag;
+  cursor: pointer;
+  justify-content: center;
+  gap: 8px;
+  min-width: 44px;
+  height: 44px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 600;
+}
+button:hover {
+  background: color-mix(in oklch, var(--surface) 14%, transparent);
+}
+button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
+}
+#stop svg {
+  color: var(--recording);
+}
+.paused header i {
+  background: var(--border);
+  box-shadow: none;
+}
+.paused .pause,
+body:not(.paused) .resume,
+body[data-reminder=""] :is(#status, #dismiss, main, #stop-text, #continue),
+body:not([data-reminder=""]) #toggle {
+  display: none;
+}
+body:not([data-reminder=""]) .card {
+  display: block;
+  padding-bottom: 0;
+}
+#dismiss {
+  margin-left: auto;
+}
+#status {
+  font-size: 13px;
+}
+main,
+body:not([data-reminder=""]) footer {
+  background: var(--surface);
+  color: var(--fg);
+  margin: 0 -4px;
+}
+main {
+  padding: 18px 20px;
+}
+h1 {
+  font:
+    600 19px/26px -apple-system,
+    BlinkMacSystemFont,
+    "SF Pro Display",
+    system-ui,
+    sans-serif;
+  margin: 0 0 6px;
+}
+p {
+  color: color-mix(in oklch, var(--muted) 82%, var(--fg));
+  line-height: 20px;
+  margin: 0;
+}
+body:not([data-reminder=""]) footer {
+  padding: 0 20px 18px;
+  gap: 10px;
+  border-radius: 0 0 12px 12px;
+}
+body:not([data-reminder=""]) footer button {
+  flex: 1;
+}
+body:not([data-reminder=""]) #stop {
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+body:not([data-reminder=""]) #stop:hover {
+  background: var(--border);
+}
+#continue {
+  color: var(--surface);
+  background: oklch(from var(--accent) calc(l - 0.035) c h);
+}
+#continue:hover {
+  background: oklch(from var(--accent) calc(l - 0.095) c h);
+}

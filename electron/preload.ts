@@ -1,9 +1,19 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Request } from "../shared/types";
+import type { Bridge, Request } from "../shared/types";
 ipcRenderer.on("meeting:capture-stop", () =>
   window.dispatchEvent(new Event("meeting-stop-request")),
 );
 contextBridge.exposeInMainWorld("meeting", {
+  onGuardControl: (listener) => {
+    const handle = (
+      _event: Electron.IpcRendererEvent,
+      ...args: Parameters<typeof listener>
+    ) => listener(...args);
+    ipcRenderer.on("meeting:guard", handle);
+    return () => {
+      ipcRenderer.removeListener("meeting:guard", handle);
+    };
+  },
   invoke: async (request: Request) => {
     const result = await ipcRenderer.invoke("meeting:request", request);
     if (!result.ok)
@@ -12,4 +22,4 @@ contextBridge.exposeInMainWorld("meeting", {
       });
     return result.value;
   },
-});
+} satisfies Bridge);

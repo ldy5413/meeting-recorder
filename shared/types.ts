@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  GuardSettingsSchema,
+  GuardViewSchema,
+  type GuardControl,
+} from "./recording-guard";
 import type { Message } from "./messages";
 import {
   UiLanguageSchema,
@@ -250,6 +255,7 @@ export interface Job {
   recordVersions?: Record<string, number>;
 }
 export const SettingsSchema = z.object({
+  recordingGuard: GuardSettingsSchema.optional(),
   asrMode: z.enum(["local", "remote"]).optional(),
   uiLanguage: UiLanguageSchema.optional(),
   defaultReportLanguage: ReportLanguageSchema.optional(),
@@ -280,6 +286,7 @@ export interface AsrModelState {
   canCancel: boolean;
 }
 export interface State {
+  supportsCallDetection?: boolean;
   asrModels?: AsrModelState[];
   appVersion?: string;
   systemLocale?: string;
@@ -395,6 +402,7 @@ export const RequestSchema = z.discriminatedUnion("op", [
     system: z.instanceof(Uint8Array),
   }),
   z.object({ op: z.literal("record.stop"), id: Id }),
+  z.object({ op: z.literal("record.guard"), id: Id, view: GuardViewSchema }),
   z.object({
     op: z.literal("transcript.save"),
     id: Id,
@@ -460,6 +468,9 @@ export const RequestSchema = z.discriminatedUnion("op", [
 export type Request = z.infer<typeof RequestSchema>;
 export interface Bridge {
   invoke: (request: Request) => Promise<any>;
+  onGuardControl?: (
+    listener: (id: string, control: GuardControl) => void,
+  ) => () => void;
 }
 
 export type MediaFileKind = "original" | "microphone" | "system" | "pending";

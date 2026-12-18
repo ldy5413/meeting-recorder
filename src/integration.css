@@ -846,6 +846,45 @@ pre {
 .record-banner button:first-of-type {
   margin-left: auto;
 }
+.guard-alert {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in oklch, var(--surface) 25%, var(--fg));
+}
+.guard-preview {
+  margin: 14px 0;
+  padding: 4px 15px 13px;
+  background: var(--fg-soft);
+  border-radius: 8px;
+}
+.guard-preview label,
+.guard-settings .guard-row {
+  margin: 0;
+  font-size: 13px;
+}
+.guard-preview small,
+.guard-settings .guard-row small {
+  display: block;
+  margin: 0;
+}
+.guard-settings .guard-row {
+  padding: 15px 0;
+  align-items: flex-start;
+  border-top: 1px solid var(--border);
+}
+.guard-settings .guard-row input {
+  margin-top: 3px;
+}
+.guard-settings .guard-times {
+  margin-left: 28px;
+}
+.guard-settings .guard-row:has(input:disabled) span {
+  opacity: 0.75;
+}
 .empty-panel {
   padding: 50px 15px;
   text-align: center;
