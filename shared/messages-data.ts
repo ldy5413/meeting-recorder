@@ -577,6 +577,12 @@ export const messages = {
   继续: "Resume",
   暂停: "Pause",
   "■ 结束并保存": "■ Stop and save",
+  结束并本地转录: "Stop and transcribe locally",
+  创建并准备录制: "Create and prepare to record",
+  "录制已保存，已提交本地转录任务。":
+    "Recording saved. Local transcription queued.",
+  "录制未正常保存，已跳过本地转录。":
+    "Recording did not finish saving. Local transcription skipped.",
   结束并保存: "Stop and save",
   会议通话可能已结束: "Your call may have ended",
   长时间未检测到人声: "No speech detected recently",
@@ -951,12 +957,12 @@ export const messages = {
     "System audio includes other sounds played by the computer; selecting a window does not isolate its audio. Video stays local; frames are sent only for visual analysis according to service settings.",
   系统声音: "System audio",
   "正在请求设备权限…": "Requesting device permissions…",
-  检查设备与权限: "Check devices and permissions",
-  "● 开始保存录像": "● Start recording video",
-  "● 开始保存录音": "● Start recording audio",
-  "请确认预览范围与声音电平。开始保存后可暂停、继续和结束录制。":
-    "Check the preview and audio levels. Once recording starts, you can pause, resume and stop.",
-  重新选择设备或画面: "Choose devices or screen again",
+  测试音量: "Test audio levels",
+  预览画面: "Preview screen",
+  结束预览: "Stop preview",
+  "正在启动录制…": "Starting recording…",
+  "● 开始录屏": "● Start screen recording",
+  "● 开始录音": "● Start audio recording",
   "未获得所选画面，请重新选择": "Selected screen unavailable. Select again.",
   "未获得系统声音，请检查权限或关闭系统声音选项":
     "System audio unavailable. Check permissions or disable system audio.",

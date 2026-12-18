@@ -29,7 +29,9 @@ async function startRecoveryFixture(data: string, audio?: "sync" | "quiet") {
     target.showInactive();
     const original = desktopCapturer.getSources.bind(desktopCapturer);
     desktopCapturer.getSources = async (options) =>
-      (await original(options)).filter((s) => s.name === "Recovery fixture");
+      (await original(options)).filter(
+        (s) => s.id === target.getMediaSourceId(),
+      );
   });
   const id = await page.evaluate(
     async () =>
@@ -106,10 +108,8 @@ async function startRecoveryFixture(data: string, audio?: "sync" | "quiet") {
       };
     }, audio === "quiet");
   }
-  await page
-    .getByRole("button", { name: "检查设备与权限", exact: true })
-    .click();
-  await page.getByRole("button", { name: /开始保存录像/ }).click();
+  await page.getByRole("button", { name: "● 开始录屏", exact: true }).click();
+  await expect(page.locator(".record-banner")).toContainText("正在录屏");
   await expect
     .poll(
       async () =>
@@ -382,7 +382,9 @@ test("capture a selected test window, pause, resume, save and seek the recording
       target.showInactive();
       const original = desktopCapturer.getSources.bind(desktopCapturer);
       desktopCapturer.getSources = async (options) =>
-        (await original(options)).filter((s) => s.name === "Capture fixture");
+        (await original(options)).filter(
+          (s) => s.id === target.getMediaSourceId(),
+        );
     });
     await page.evaluate(async () => {
       await (window as any).meeting.invoke({
@@ -396,6 +398,8 @@ test("capture a selected test window, pause, resume, save and seek the recording
     await page
       .getByRole("combobox", { name: "录制内容", exact: true })
       .selectOption("screen");
+    const start = page.getByRole("button", { name: "● 开始录屏", exact: true });
+    await expect(start).toBeDisabled();
     await page.getByRole("button", { name: /窗口 · Capture fixture/ }).click();
     await page
       .getByRole("checkbox", { name: "录制麦克风", exact: true })
@@ -403,14 +407,26 @@ test("capture a selected test window, pause, resume, save and seek the recording
     await page
       .getByRole("checkbox", { name: "同时录制系统声音", exact: true })
       .uncheck();
-    await page
-      .getByRole("button", { name: "检查设备与权限", exact: true })
-      .click();
-    await expect(page.getByLabel("录屏预览", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "预览画面" }).click();
+    const preview = page.getByLabel("录屏预览", { exact: true });
+    await expect(preview).toBeVisible();
+    await expect
+      .poll(() => preview.evaluate((v: HTMLVideoElement) => v.readyState))
+      .toBeGreaterThanOrEqual(2);
+    await expect(start).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(".record-banner")).toHaveCount(0);
     mkdirSync(".local", { recursive: true });
     await page.screenshot({ path: ".local/screen-ui-preview.png" });
-    await page.getByRole("button", { name: /开始保存录像/ }).click();
+    await page.evaluate(() => {
+      navigator.mediaDevices.getDisplayMedia = async () => {
+        throw new Error("预览后不应重复请求录屏权限");
+      };
+    });
+    await start.click();
     await expect(page.locator(".record-banner")).toContainText("正在录屏");
+    await expect(
+      page.getByRole("button", { name: "结束并本地转录" }),
+    ).toHaveCount(0);
     await page.waitForTimeout(2300);
     await page.getByRole("button", { name: "暂停", exact: true }).click();
     await expect(page.locator(".record-banner")).toContainText("录制已暂停");

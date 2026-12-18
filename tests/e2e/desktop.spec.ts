@@ -357,6 +357,133 @@ test("desktop onboarding, project and meeting persistence", async () => {
     await app.close();
   }
 });
+test("create and prepare, then save and transcribe the recorded meeting locally", async () => {
+  test.skip(process.platform !== "win32", "Windows local transcription");
+  const data = mkdtempSync(join(tmpdir(), "meeting-record-local-"));
+  const app = await electron.launch({
+    args: [
+      ".",
+      "--lang=zh-CN",
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
+    ],
+    env: { ...process.env, MEETING_DATA_DIR: data },
+  });
+  try {
+    const page = await app.firstWindow();
+    await app.evaluate(({ net }) => {
+      net.fetch = async () => {
+        throw new Error("Model downloads disabled in test");
+      };
+    });
+    await page.getByRole("button", { name: "导入音视频" }).click();
+    const prepare = page.getByRole("button", { name: "创建并准备录制" });
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(prepare).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.evaluate(async () => {
+      const { settings } = await window.meeting.invoke({ op: "state" });
+      await window.meeting.invoke({
+        op: "settings.save",
+        settings: { ...settings, asrMode: "remote", consent: false },
+      });
+    });
+    const create = page.getByRole("button", {
+      name: "＋ 新建会议",
+      exact: true,
+    });
+    await create.click();
+    await page
+      .getByPlaceholder("例如：产品周会 · 第 36 周")
+      .fill("本地转录测试");
+    await prepare.click();
+    await expect(page.getByRole("dialog", { name: "准备录制" })).toBeVisible();
+    await expect(page.locator(".record-banner")).toHaveCount(0);
+    await page.getByLabel("同时录制系统声音").uncheck();
+    await page.getByRole("button", { name: "● 开始录音", exact: true }).click();
+    await expect(page.locator(".record-banner")).toContainText("正在录音");
+    await page.getByLabel("转写语言").selectOption("en");
+    await create.click();
+    await expect(prepare).toHaveCount(0);
+    await page.getByPlaceholder("例如：产品周会 · 第 36 周").fill("另一场会议");
+    await page.getByRole("button", { name: "创建会议", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByRole("button", { name: "结束并本地转录" }).click();
+    await expect(page.locator(".record-banner")).toHaveCount(0);
+    const state = await page.evaluate(() =>
+      window.meeting.invoke({ op: "state" }),
+    );
+    const recorded = state.meetings.find(
+      (m: { title: string }) => m.title === "本地转录测试",
+    );
+    expect(recorded.status).toBe("ready");
+    expect(state.settings.asrMode).toBe("remote");
+    expect(state.jobs).toHaveLength(1);
+    expect(state.jobs[0]).toMatchObject({
+      meetingId: recorded.id,
+      kind: "transcribe",
+      transcription: { mode: "local", language: "en" },
+    });
+  } finally {
+    await app.close();
+  }
+});
+
+test("changing audio options releases the preview and closing cancels a pending start", async () => {
+  const data = mkdtempSync(join(tmpdir(), "meeting-record-cancel-"));
+  const app = await electron.launch({
+    args: [".", "--lang=zh-CN", "--use-fake-device-for-media-stream"],
+    env: { ...process.env, MEETING_DATA_DIR: data },
+  });
+  try {
+    const page = await app.firstWindow();
+    await page
+      .getByRole("button", { name: "＋ 新建会议", exact: true })
+      .click();
+    await page.getByPlaceholder("例如：产品周会 · 第 36 周").fill("取消录音");
+    await page.getByRole("button", { name: "创建会议", exact: true }).click();
+    await page.getByRole("button", { name: /开始录音/ }).click();
+    const mic = await page.evaluateHandle(() => {
+      const context = new AudioContext();
+      const preview = context.createMediaStreamDestination().stream;
+      const pending = context.createMediaStreamDestination().stream;
+      let grant: () => void;
+      navigator.mediaDevices.getUserMedia = async () => {
+        navigator.mediaDevices.getUserMedia = () =>
+          new Promise((resolve) => {
+            grant = () => resolve(pending);
+          });
+        return preview;
+      };
+      return { preview, pending, grant: () => grant() };
+    });
+    const system = page.getByLabel("同时录制系统声音");
+    await system.uncheck();
+    await page.getByRole("button", { name: "测试音量" }).click();
+    await expect(page.getByRole("button", { name: "结束预览" })).toBeVisible();
+    await system.check();
+    expect(await mic.evaluate((m) => m.preview.active)).toBe(false);
+    await system.uncheck();
+    await page.getByRole("button", { name: "● 开始录音", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "正在启动录制…" }),
+    ).toBeDisabled();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "关闭" })
+      .click();
+    await mic.evaluate((m) => m.grant());
+    await expect.poll(() => mic.evaluate((m) => m.pending.active)).toBe(false);
+    await expect(page.locator(".record-banner")).toHaveCount(0);
+    const meeting = await page.evaluate(
+      async () => (await window.meeting.invoke({ op: "state" })).meetings[0],
+    );
+    expect(meeting.audio).toBeFalsy();
+  } finally {
+    await app.close();
+  }
+});
+
 test("AudioWorklet microphone recording, pause/resume and playable WAV", async () => {
   const data = mkdtempSync(join(tmpdir(), "meeting-record-e2e-"));
   const app = await electron.launch({
@@ -381,11 +508,21 @@ test("AudioWorklet microphone recording, pause/resume and playable WAV", async (
       .getByRole("button", { name: "● 开始录音 / 录屏", exact: true })
       .click();
     await page.getByLabel("同时录制系统声音").uncheck();
-    await page.getByRole("button", { name: "检查设备与权限" }).click();
-    await expect(
-      page.getByRole("button", { name: "● 开始保存录音" }),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "● 开始保存录音" }).click();
+    const start = page.getByRole("button", { name: "● 开始录音", exact: true });
+    await page.evaluate(() => {
+      const devices = navigator.mediaDevices;
+      const original = devices.getUserMedia.bind(devices);
+      devices.getUserMedia = async () => {
+        devices.getUserMedia = original;
+        throw new DOMException("麦克风权限已拒绝", "NotAllowedError");
+      };
+    });
+    await start.click();
+    await expect(page.getByRole("dialog")).toContainText("麦克风权限已拒绝");
+    await expect(page.locator(".record-banner")).toHaveCount(0);
+    await expect(page.getByLabel("同时录制系统声音")).not.toBeChecked();
+    await start.click();
+    await expect(page.locator(".record-banner")).toContainText("正在录音");
     const m = await page.evaluate(async () => {
       return (await (window as any).meeting.invoke({ op: "state" }))
         .meetings[0];
@@ -403,6 +540,11 @@ test("AudioWorklet microphone recording, pause/resume and playable WAV", async (
     await expect.poll(() => statSync(file).size).toBeGreaterThan(pausedSize);
     await page.getByRole("button", { name: "■ 结束并保存" }).click();
     await expect(page.locator(".record-banner")).toHaveCount(0);
+    expect(
+      await page.evaluate(
+        async () => (await window.meeting.invoke({ op: "state" })).jobs,
+      ),
+    ).toHaveLength(0);
     await expect
       .poll(async () =>
         page.locator("audio").evaluate((a: HTMLAudioElement) => a.duration),

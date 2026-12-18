@@ -810,6 +810,8 @@ app.whenReady().then(async () => {
             break;
           }
           case "job.start":
+            if (r.kind === "transcribeLocal" && process.platform !== "win32")
+              throw new Error("本地转写目前仅支持 Windows");
             noActiveMeetingJob(r.id);
             value = services.start(
               r.id,

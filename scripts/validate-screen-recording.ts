@@ -109,10 +109,8 @@ async function record() {
     await page
       .getByRole("checkbox", { name: "同时录制系统声音", exact: true })
       .uncheck();
-    await page
-      .getByRole("button", { name: "检查设备与权限", exact: true })
-      .click();
-    await page.getByRole("button", { name: /开始保存录像/ }).click();
+    await page.getByRole("button", { name: "● 开始录屏", exact: true }).click();
+    await page.locator(".record-banner").waitFor();
     const started = Date.now();
     let last = -1;
     while (Date.now() - started < seconds * 1000) {

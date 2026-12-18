@@ -35,7 +35,7 @@ async function settled(services: Services, id: string) {
   assert.equal(services.controllers.has(id), false, "task did not finish");
   return services.store.get<Job>("jobs", id);
 }
-function fixture(runner: LocalAsrRunner) {
+function fixture(runner: LocalAsrRunner, settings = config) {
   const root = mkdtempSync(join(tmpdir(), "local-asr-test-"));
   const store = new Store(join(root, "db.sqlite"));
   const m = store.createMeeting("local", null);
@@ -50,7 +50,7 @@ function fixture(runner: LocalAsrRunner) {
   const services = new Services(
     store,
     root,
-    () => config,
+    () => settings,
     () => {
       throw new Error("Local transcription requested a service secret");
     },
@@ -66,6 +66,34 @@ function fixture(runner: LocalAsrRunner) {
     },
   };
 }
+
+test("post-recording transcription requires a saved recording and stays local with remote defaults", async () => {
+  const settings: Settings = { ...config, asrMode: "remote" };
+  const f = fixture(
+    {
+      async run(request) {
+        assert.equal(request.language, "en");
+        return { segments: [segment()] };
+      },
+    },
+    settings,
+  );
+  try {
+    f.m.status = "interrupted";
+    f.store.put("meetings", f.m);
+    assert.throws(() => f.services.start(f.m.id, "transcribeLocal"));
+    assert.equal(f.store.all("jobs").length, 0);
+    f.m.status = "ready";
+    f.store.put("meetings", f.m);
+    const job = f.services.start(f.m.id, "transcribeLocal");
+    assert.equal((await settled(f.services, job.id)).status, "complete");
+    assert.equal(job.kind, "transcribe");
+    assert.deepEqual(job.transcription, { mode: "local", language: "en" });
+    assert.equal(settings.asrMode, "remote");
+  } finally {
+    f.close();
+  }
+});
 
 test("local routing needs no external consent/key and freezes language/context across retries", async () => {
   const seen: LocalAsrRequest[] = [];

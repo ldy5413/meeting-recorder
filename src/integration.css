@@ -328,6 +328,9 @@ summary:focus-visible,
   gap: 12px;
   margin-top: 24px;
 }
+.meeting-form-actions {
+  flex-wrap: wrap;
+}
 .deleted-meetings {
   max-height: 55vh;
   overflow-y: auto;
@@ -1053,6 +1056,20 @@ pre {
 .level meter {
   flex: 1;
   min-width: 0;
+}
+.modal:has(> .record-actions) {
+  padding-bottom: 0;
+}
+.record-actions {
+  position: sticky;
+  bottom: 0;
+  padding: 12px 0 18px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.record-actions .dialog-actions {
+  margin-top: 0;
+  flex-wrap: wrap;
 }
 .capture-sources {
   grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -422,6 +422,7 @@ export const RequestSchema = z.discriminatedUnion("op", [
     id: Id,
     kind: z.enum([
       "transcribe",
+      "transcribeLocal",
       "analyze",
       "speakers",
       "visuals",

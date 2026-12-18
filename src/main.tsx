@@ -585,6 +585,14 @@ function App() {
               >
                 {t("■ 结束并保存")}
               </button>
+              {recording.canTranscribeLocally && (
+                <button
+                  disabled={recordState === "saving" || recordTransition}
+                  onClick={() => void recording.stop({ transcribe: true })}
+                >
+                  {t("结束并本地转录")}
+                </button>
+              )}
               {recordState === "recording" &&
                 recording.view.speechUnavailable && (
                   <span role="status">
@@ -1367,7 +1375,17 @@ function App() {
                 state={state}
                 initial={modal === "edit" ? meeting : null}
                 project={project === "unassigned" ? "" : project}
-                submit={async (title, projectId, occurredAt) => {
+                canRecord={
+                  modal === "create" &&
+                  createIntent === "meeting" &&
+                  recordState === "idle"
+                }
+                submit={async (
+                  title,
+                  projectId,
+                  occurredAt,
+                  prepareRecording,
+                ) => {
                   const result = await run(
                     modal === "edit"
                       ? {
@@ -1380,7 +1398,7 @@ function App() {
                       : { op: "meeting.create", title, projectId, occurredAt },
                   );
                   openMeeting(result);
-                  setModal(null);
+                  setModal(prepareRecording ? "record" : null);
                   if (modal === "create" && createIntent === "import")
                     act({ op: "audio.import", id: result.id });
                 }}
@@ -1523,7 +1541,7 @@ function App() {
                   try {
                     await recording.start(meeting.id, autoStop);
                     setModal(null);
-                    await refresh();
+                    await refresh().catch((error) => setError(error.message));
                   } finally {
                     setBusy(false);
                   }
@@ -1540,15 +1558,18 @@ function MeetingForm({
   state,
   initial,
   project,
+  canRecord,
   submit,
 }: {
   state: State;
   initial: Meeting | null;
   project: string;
+  canRecord: boolean;
   submit: (
     title: string,
     projectId: string | null,
     occurredAt: string,
+    prepareRecording: boolean,
   ) => Promise<void>;
 }) {
   const [error, setError] = useState("");
@@ -1567,11 +1588,15 @@ function MeetingForm({
         e.preventDefault();
         if (pending) return;
         setPending(true);
-        const f = new FormData(e.currentTarget);
+        const f = new FormData(
+          e.currentTarget,
+          (e.nativeEvent as SubmitEvent).submitter,
+        );
         void submit(
           f.get("title") as string,
           (f.get("project") as string) || null,
           new Date(f.get("occurredAt") as string).toISOString(),
+          canRecord && f.get("action") === "record",
         )
           .catch((e) => setError(e.message))
           .finally(() => setPending(false));
@@ -1614,9 +1639,21 @@ function MeetingForm({
         </select>
       </label>
       {error && <p className="error-text">{localizeMessage(error ?? "")}</p>}
-      <button className="primary" disabled={pending}>
-        {initial ? t("保存") : t("创建会议")}
-      </button>
+      <div className="dialog-actions meeting-form-actions">
+        <button className={canRecord ? "" : "primary"} disabled={pending}>
+          {initial ? t("保存") : t("创建会议")}
+        </button>
+        {canRecord && (
+          <button
+            className="primary"
+            name="action"
+            value="record"
+            disabled={pending}
+          >
+            {t("创建并准备录制")}
+          </button>
+        )}
+      </div>
     </form>
   );
 }

@@ -42,9 +42,11 @@ export function RecordPanel({
   const micOnly = speechReminder && options.microphone && !options.system;
   const autoStop = override ?? (preferences.autoStop && !micOnly);
   const callReminder = preferences.callDetection;
-  const [ready, setReady] = useState(false),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+  const [ready, setReady] = useState(false);
+  const [pending, setPending] = useState<"sources" | "preview" | "start">();
+  const busy = !!pending;
+  const disabled = busy || (options.screen && !options.sourceId);
+  const [error, setError] = useState("");
   const [preview, setPreview] = useState<MediaStream>();
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
@@ -59,17 +61,46 @@ export function RecordPanel({
       if (preview) void video.current.play().catch(() => {});
     }
   }, [preview]);
-  const update = (changes: Partial<RecordOptions>) =>
+  const endPreview = () => {
+    setReady(false);
+    setPreview(undefined);
+    void reset().catch((e) => setError(e.message));
+  };
+  const update = (changes: Partial<RecordOptions>) => {
+    if (ready) endPreview();
+    setError("");
     setOptions((o) => ({ ...o, ...changes }));
+  };
   const loadSources = async () => {
-    setBusy(true);
+    setPending("sources");
     setError("");
     try {
-      setSources(await api.invoke({ op: "screen.sources" }));
+      const list: CaptureSource[] = await api.invoke({ op: "screen.sources" });
+      setSources(list);
+      if (options.sourceId && !list.some((s) => s.id === options.sourceId))
+        update({ sourceId: "", sourceName: "" });
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setBusy(false);
+      setPending(undefined);
+    }
+  };
+  const prepare = async (action: "preview" | "start") => {
+    setPending(action);
+    setError("");
+    try {
+      const stream = ready ? preview : await onPrepare(options);
+      if (action === "start") await start(autoStop);
+      else {
+        setPreview(stream);
+        setReady(true);
+      }
+    } catch (e) {
+      setReady(false);
+      setPreview(undefined);
+      setError((e as Error).message);
+    } finally {
+      setPending(undefined);
     }
   };
   return (
@@ -79,12 +110,11 @@ export function RecordPanel({
         {t("录制内容")}
         <select
           aria-label={t("录制内容")}
-          disabled={ready || busy}
+          disabled={busy}
           value={options.screen ? "screen" : "audio"}
           onChange={(e) => {
             const screen = e.target.value === "screen";
             update({ screen, microphone: true });
-            setError("");
             if (screen) void loadSources();
           }}
         >
@@ -96,31 +126,30 @@ export function RecordPanel({
         <>
           <div className="capture-source-heading">
             <strong>{t("选择窗口或显示器")}</strong>
-            <button disabled={ready || busy} onClick={() => void loadSources()}>
+            <button disabled={busy} onClick={() => void loadSources()}>
               {t("刷新来源")}
             </button>
           </div>
-          {!ready && (
-            <div className="capture-sources">
-              {sources.map((source) => (
-                <button
-                  className={`capture-source ${options.sourceId === source.id ? "selected" : ""}`}
-                  key={source.id}
-                  aria-pressed={options.sourceId === source.id}
-                  disabled={busy}
-                  onClick={() =>
-                    update({ sourceId: source.id, sourceName: source.name })
-                  }
-                >
-                  <img src={source.thumbnail} alt="" />
-                  <span>
-                    {source.kind === "screen" ? t("显示器") : t("窗口")} ·{" "}
-                    {source.name}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="capture-sources">
+            {sources.map((source) => (
+              <button
+                className={`capture-source ${options.sourceId === source.id ? "selected" : ""}`}
+                key={source.id}
+                aria-pressed={options.sourceId === source.id}
+                disabled={busy}
+                onClick={() => {
+                  if (source.id !== options.sourceId)
+                    update({ sourceId: source.id, sourceName: source.name });
+                }}
+              >
+                <img src={source.thumbnail} alt="" />
+                <span>
+                  {source.kind === "screen" ? t("显示器") : t("窗口")} ·{" "}
+                  {source.name}
+                </span>
+              </button>
+            ))}
+          </div>
           {options.sourceName && (
             <p className="muted">
               {t("录制来源：")}
@@ -140,7 +169,7 @@ export function RecordPanel({
             <input
               type="checkbox"
               checked={options.microphone}
-              disabled={ready || busy}
+              disabled={busy}
               onChange={(e) => update({ microphone: e.target.checked })}
             />
             {t("录制麦克风")}
@@ -151,7 +180,7 @@ export function RecordPanel({
         <label>
           {t("麦克风")}
           <select
-            disabled={ready || busy}
+            disabled={busy}
             value={options.deviceId}
             onChange={(e) => update({ deviceId: e.target.value })}
           >
@@ -168,7 +197,7 @@ export function RecordPanel({
         <input
           type="checkbox"
           checked={options.system}
-          disabled={ready || busy}
+          disabled={busy}
           onChange={(e) => update({ system: e.target.checked })}
         />
         {t("同时录制系统声音")}
@@ -180,18 +209,20 @@ export function RecordPanel({
           )}
         </p>
       )}
-      {[t("麦克风"), t("系统声音")].map((name, i) => (
-        <div className="level" key={name}>
-          <span>{name}</span>
-          <meter min={0} max={1} value={levels[i]} />
-          <small>{Math.round(levels[i] * 100)}%</small>
-        </div>
-      ))}
-      {error && (
-        <p role="alert" className="error-text">
-          {localizeMessage(error ?? "")}
-        </p>
-      )}
+      {ready &&
+        [
+          options.microphone && t("麦克风"),
+          options.system && t("系统声音"),
+        ].map(
+          (name, i) =>
+            name && (
+              <div className="level" key={name}>
+                <span>{name}</span>
+                <meter min={0} max={1} value={levels[i]} />
+                <small>{Math.round(levels[i] * 100)}%</small>
+              </div>
+            ),
+        )}
       {options.screen && options.sourceId.startsWith("window:") && (
         <p className="muted">{t("所选录屏窗口关闭时会结束并保存录像。")}</p>
       )}
@@ -235,61 +266,38 @@ export function RecordPanel({
           )}
         </div>
       )}
-      {!ready ? (
-        <button
-          className="primary"
-          disabled={busy || (options.screen && !options.sourceId)}
-          onClick={() => {
-            setBusy(true);
-            setError("");
-            void onPrepare(options)
-              .then((stream) => {
-                setPreview(stream);
-                setReady(true);
-              })
-              .catch((e) => setError(e.message))
-              .finally(() => setBusy(false));
-          }}
-        >
-          {busy ? t("正在请求设备权限…") : t("检查设备与权限")}
-        </button>
-      ) : (
-        <button
-          className="primary"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            void start(autoStop).catch((e) => {
-              setError(e.message);
-              setBusy(false);
-              setReady(false);
-              setPreview(undefined);
-            });
-          }}
-        >
-          {options.screen ? t("● 开始保存录像") : t("● 开始保存录音")}
-        </button>
-      )}
-      <p className="muted">
-        {t("请确认预览范围与声音电平。开始保存后可暂停、继续和结束录制。")}
-      </p>
-      {ready && (
-        <button
-          disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            void reset()
-              .then(() => {
-                setPreview(undefined);
-                setReady(false);
-              })
-              .catch((e) => setError(e.message))
-              .finally(() => setBusy(false));
-          }}
-        >
-          {t("重新选择设备或画面")}
-        </button>
-      )}
+      <div className="record-actions">
+        {error && (
+          <p role="alert" className="error-text">
+            {localizeMessage(error)}
+          </p>
+        )}
+        <div className="dialog-actions">
+          <button
+            disabled={disabled}
+            onClick={() => (ready ? endPreview() : void prepare("preview"))}
+          >
+            {pending === "preview"
+              ? t("正在请求设备权限…")
+              : ready
+                ? t("结束预览")
+                : options.screen
+                  ? t("预览画面")
+                  : t("测试音量")}
+          </button>
+          <button
+            className="primary"
+            disabled={disabled}
+            onClick={() => void prepare("start")}
+          >
+            {pending === "start"
+              ? t("正在启动录制…")
+              : options.screen
+                ? t("● 开始录屏")
+                : t("● 开始录音")}
+          </button>
+        </div>
+      </div>
     </>
   );
 }

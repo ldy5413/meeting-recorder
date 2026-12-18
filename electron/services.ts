@@ -469,13 +469,14 @@ export class Services {
   }
   start(
     id: string,
-    kind: Job["kind"],
+    requested: Job["kind"] | "transcribeLocal",
     useVisuals?: boolean,
     sourceAnalysisId?: string,
     autoSynthesize = false,
     snapshot?: Job["snapshot"],
     expectedSpeakers?: number,
   ) {
+    const kind = requested === "transcribeLocal" ? "transcribe" : requested;
     if (
       expectedSpeakers !== undefined &&
       (kind !== "speakers" ||
@@ -486,6 +487,12 @@ export class Services {
       throw new Error("实际发言人数须为 1–50 的整数，且仅用于统一说话人");
     const m = this.store.activeMeeting(id);
     if (m.status === "recording") throw new Error("请先结束录音");
+    if (requested === "transcribeLocal") {
+      if (m.status !== "ready" || m.capture?.recovered)
+        throw new Error("录制未正常保存，已跳过本地转录。");
+      if (m.video?.hasAudio === false)
+        throw new Error("此录像没有音轨，可直接识别画面并生成画面分析");
+    }
     if (kind !== "analyze" && kind !== "synthesize" && !m.audio)
       throw new Error("请先录音或导入音频");
     if (kind === "synthesize") {
@@ -532,7 +539,10 @@ export class Services {
       transcription:
         kind === "transcribe" || kind === "speakers"
           ? {
-              mode: this.config().asrMode ?? "remote",
+              mode:
+                requested === "transcribeLocal"
+                  ? "local"
+                  : (this.config().asrMode ?? "remote"),
               language: m.context?.transcriptionLanguage ?? "zh",
             }
           : undefined,

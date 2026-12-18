@@ -66,9 +66,8 @@ test("a minimized recorder can continue, cancel on speech and then save an unatt
       navigator.mediaDevices.getDisplayMedia = async () => source(true);
       await context.resume();
     });
-    await page.getByRole("button", { name: "检查设备与权限" }).click();
     const overlay = app.waitForEvent("window");
-    await page.getByRole("button", { name: /开始保存录音/ }).click();
+    await page.getByRole("button", { name: "● 开始录音", exact: true }).click();
     const floating = await overlay;
     await floating.locator('[data-action="pause"]').click();
     await expect(page.locator(".record-banner")).toContainText("录制已暂停");
@@ -99,9 +98,11 @@ test("a minimized recorder can continue, cancel on speech and then save an unatt
     await main.evaluate((win) => win.restore());
     await expect(page.locator(".record-banner")).toHaveCount(0);
     await expect(page.getByText(/已在倒计时结束后自动保存/)).toBeVisible();
-    const meeting = await page.evaluate(
-      async () => (await window.meeting.invoke({ op: "state" })).meetings[0],
+    const { meetings, jobs } = await page.evaluate(() =>
+      window.meeting.invoke({ op: "state" }),
     );
+    expect(jobs).toHaveLength(0);
+    const meeting = meetings[0];
     expect(meeting.status).toBe("ready");
     const wav = readFileSync(join(dir, "library", "audio", meeting.audio));
     expect(wav.length).toBeGreaterThan(96044);
