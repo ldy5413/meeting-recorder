@@ -293,6 +293,57 @@ test("context editor, template management and project defaults persist through d
     await app.close();
   }
 });
+test("themes apply immediately and persist across desktop launches", async () => {
+  const data = mkdtempSync(join(tmpdir(), "meeting-themes-"));
+  const launch = () =>
+    electron.launch({
+      args: [".", "--lang=zh-CN"],
+      env: { ...process.env, MEETING_DATA_DIR: data },
+    });
+  let app = await launch();
+  try {
+    let page = await app.firstWindow();
+    await expect(page.locator(".brand-mark")).toHaveJSProperty(
+      "naturalWidth",
+      512,
+    );
+    await page.getByRole("button", { name: "切换主题" }).click();
+    const options = page.getByRole("radiogroup", { name: "界面主题" });
+    await options.getByRole("radio", { name: "暮色紫" }).focus();
+    const accents = new Set<string>();
+    for (const theme of ["dusk", "forest", "coast", "amber", "night"]) {
+      if (theme !== "dusk") await page.keyboard.press("ArrowRight");
+      await expect(options.locator(`input[value="${theme}"]`)).toBeChecked();
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      accents.add(
+        await page.evaluate(() =>
+          getComputedStyle(document.documentElement).getPropertyValue(
+            "--accent",
+          ),
+        ),
+      );
+    }
+    expect(accents.size).toBe(5);
+    await app.close();
+    app = await launch();
+    page = await app.firstWindow();
+    await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+    await page.getByRole("button", { name: "切换主题" }).click();
+    await expect(page.getByRole("radio", { name: "星夜" })).toBeChecked();
+    await page.getByRole("radio", { name: "暮色紫" }).check();
+    expect(
+      await page.evaluate(() => localStorage.getItem("meeting-recorder:theme")),
+    ).toBeNull();
+    await page.evaluate(() =>
+      localStorage.setItem("meeting-recorder:theme", "invalid"),
+    );
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dusk");
+  } finally {
+    await app.close();
+  }
+});
+
 test("desktop onboarding, project and meeting persistence", async () => {
   const data = mkdtempSync(join(tmpdir(), "meeting-e2e-"));
   const launch = () =>
@@ -303,6 +354,19 @@ test("desktop onboarding, project and meeting persistence", async () => {
   let app = await launch();
   try {
     let page = await app.firstWindow();
+    await expect(page.getByText("从一次会议，")).toBeVisible();
+    await expect(page.locator(".library-list")).toHaveCount(0);
+    await page.getByRole("button", { name: "导入音视频" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "向会议提问" }).click();
+    await expect(page.getByLabel("你的问题")).toBeVisible();
+    await page.keyboard.press("Control+k");
+    const search = page.getByLabel("搜索会议", { exact: true });
+    await expect(search).toBeFocused();
+    await search.fill("空库搜索");
+    await expect(page.getByText("没有匹配的会议")).toBeVisible();
+    await page.getByRole("button", { name: "清除筛选" }).click();
     await expect(page.getByText("从一次会议，")).toBeVisible();
     await page.getByRole("button", { name: "新建项目", exact: true }).click();
     await page.getByPlaceholder("例如：产品研发").fill("端到端测试项目");

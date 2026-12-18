@@ -117,6 +117,11 @@ export const messages = {
   报告阅读方式: "Report view",
   "归并全场议题 {p0}/{p1}": "Combining meeting topics {p0}/{p1}",
   按模板提炼全场纪要: "Writing meeting minutes with the template",
+  修订全场总览: "Revising the meeting overview",
+  "待办依据 {p0} 的期限不同或部分未注明期限。请在正文中按期限拆成独立条目，总览省略这些待办，不能把一个任务的期限套用到另一个任务。":
+    "Action sources {p0} have different or unspecified deadlines. Separate these actions by deadline in the body and omit them from the overview. Do not apply one action's deadline to another.",
+  "总览重复了未通过依据核对的表述，请改用独立、简短且有直接依据的要点":
+    "The overview repeats a rejected statement. Use short, independent points with direct evidence.",
   "核对纪要依据 {p0}/{p1}": "Checking minutes evidence {p0}/{p1}",
   "检查全场内容覆盖 {p0}/{p1}": "Checking meeting coverage {p0}/{p1}",
   提炼全场纪要: "Synthesizing meeting minutes",
@@ -144,6 +149,8 @@ export const messages = {
     ", including reasoning returned by the service",
   "画面审核须为 supported=true 的每项明确填写 novel=true 或 false，判断是否提供了 existingClaims 中没有的信息":
     "Every supported visual claim must specify novel=true or false to indicate whether it adds information beyond existingClaims",
+  "有声录像的画面审核须为 supported=true 的每项明确填写 meetingRelated，判断所引发言是否讨论了该画面事实涉及的具体对象":
+    "Every supported visual claim in a video with audio must specify meetingRelated to indicate whether the cited speech discusses the specific subject of the visual fact",
   "事实核对未完整覆盖所有分析条目，每个 allowedIndices 索引必须出现且只出现一次":
     "Fact checking must cover every allowedIndices entry exactly once",
   "每周周会必须按已确认姓名、原始说话人编号或未确认人员分组，人员章节不直接引用条目，子栏目使用本周进展、下周计划、阻塞与协助事项。":
@@ -327,6 +334,8 @@ export const messages = {
   "会议所属项目已改变，请重新分析":
     "The meeting's project changed. Analyze again.",
   "画面已改变，请重新分析": "Frames changed. Analyze again.",
+  录像没有可分析的画面或转录:
+    "There are no frames or transcript to analyze in this video.",
   完成: "Complete",
   没有匹配的转录片段: "No matching transcript segments",
   "检索并核对 {p0} 个片段": "Searched and checked {p0} segments",
@@ -417,7 +426,10 @@ export const messages = {
   "合并说话人 {p0}": "Merge speaker {p0}",
   "回听 {p0}": "Play at {p0}",
   "片段 {p0}": "Segment {p0}",
-  "已结合 {p0} 张关键画面{p1}": "Includes {p0} key frames{p1}",
+  "本版条目引用了 {p0} 张关键画面": "Key frames cited in this analysis: {p0}",
+  "此报告使用了旧版画面分析。":
+    "This report used an earlier version of frame analysis.",
+  按会议主题重新分析: "Reanalyze with meeting topic filtering",
   "已恢复备份；原库保留在 {p0}":
     "Backup restored; original library kept at {p0}",
   "{p0} 段原文的时长分布": "Duration distribution of {p0} transcript segments",
@@ -639,6 +651,18 @@ export const messages = {
   服务与权限: "Services and permissions",
   备份与恢复: "Backup and restore",
   阅读偏好: "Reading preferences",
+  外观: "Appearance",
+  切换主题: "Change theme",
+  界面主题: "Color theme",
+  暮色紫: "Twilight",
+  松林青: "Pine forest",
+  海湾蓝: "Blue coast",
+  落日橙: "Sunset",
+  星夜: "Starry night",
+  "选择后立即应用于工作区和录制浮窗，偏好保存在本机。":
+    "Changes apply immediately to the workspace and recording controls on this device.",
+  "无法保存主题，请检查本机存储是否可写。":
+    "Could not save your theme. Check that local storage is writable.",
   "应用于这台设备上的会议阅读页。":
     "Applies to meeting reading pages on this device.",
   纪要正文大小: "Notes text size",
@@ -695,8 +719,8 @@ export const messages = {
   "选择适合本次会议的模板，生成一份新的分析。":
     "Choose a template for this meeting and generate a new analysis.",
   结合关键画面生成纪要: "Include key frames in the notes",
-  "将先完成画面识别，再结合当时发言分析。选中的截图和相关文字会发送到已配置的分析服务。":
-    "Frames are recognized first, then analyzed alongside the discussion. Selected images and related text are sent to your configured analysis service.",
+  "分析服务会根据整场讨论自动筛选画面内容。无音轨录像按展示内容分析。截图和相关文字会发送到已配置的分析服务。":
+    "Frames are automatically filtered using topics from the whole discussion. Videos without audio use the presentation as their source. Images and related text are sent to your configured analysis service.",
   "本次仅使用转录，画面不会参与分析。":
     "This analysis uses only the transcript.",
   "请先在「服务与备份」确认关键画面的发送范围。":
@@ -986,14 +1010,14 @@ export const messages = {
   "录像整理失败，可稍后重试恢复":
     "Video finalization failed. Retry recovery later.",
   关键画面: "Key frames",
-  "张参与分析 ·": " included ·",
+  "张可供分析 ·": " available for analysis ·",
   张已识别: " recognized",
   识别未完成画面: "Recognize remaining frames",
   提取并识别关键画面: "Extract and recognize key frames",
   "＋ 补充当前画面": "＋ Add current frame",
   显示已排除: "Show excluded frames",
-  "识别录像中的幻灯片、图表和演示内容。处理后可在这里核对画面，排除无关截图，再生成结合画面的纪要。":
-    "Recognize slides, charts and demonstrations. Review frames, exclude irrelevant images, then generate notes with visuals.",
+  "生成分析时会自动识别画面。你也可以在这里查看截图、核对引用或补充画面。":
+    "Frames are recognized automatically during analysis. You can also view images, check citations, or add a frame here.",
   打开原始清晰截图: "Open original full-resolution image",
   "正在查看引用时的画面观察。":
     "Viewing the visual observation at the time of citation.",

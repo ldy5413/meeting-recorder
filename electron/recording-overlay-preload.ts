@@ -1,3 +1,4 @@
+import { applyStoredTheme } from "../shared/appearance";
 import { ipcRenderer } from "electron";
 import { translate, type MessageKey } from "../shared/messages";
 import type { OverlayAction, OverlayState } from "../shared/recording-guard";
@@ -14,6 +15,8 @@ function clock(seconds: number) {
 
 // No application bridge or page scripts. Only these controls can send actions.
 window.addEventListener("DOMContentLoaded", () => {
+  applyStoredTheme();
+  window.addEventListener("storage", applyStoredTheme);
   const byId = (id: string) => document.getElementById(id)!;
   const setLabel = (button: HTMLElement, label: string) => {
     button.ariaLabel = button.title = label;

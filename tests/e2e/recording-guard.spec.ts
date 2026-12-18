@@ -13,6 +13,8 @@ test("a minimized recorder can continue, cancel on speech and then save an unatt
   try {
     const page = await app.firstWindow();
     await page.getByRole("button", { name: "服务与备份" }).click();
+    await page.getByRole("button", { name: "外观", exact: true }).click();
+    await page.getByRole("radio", { name: "松林青" }).check();
     await page.getByRole("button", { name: "录制与防忘停" }).click();
     const quiet = page.getByLabel("无人讲话时长");
     const countdown = page.getByLabel("无人讲话倒计时");
@@ -71,6 +73,13 @@ test("a minimized recorder can continue, cancel on speech and then save an unatt
     const floating = await overlay;
     await floating.locator('[data-action="pause"]').click();
     await expect(page.locator(".record-banner")).toContainText("录制已暂停");
+    await expect(floating.locator("html")).toHaveAttribute(
+      "data-theme",
+      "forest",
+    );
+    await page.getByRole("button", { name: "切换主题" }).click();
+    await page.getByRole("radio", { name: "星夜" }).check();
+    await expect(floating.locator("html")).toHaveCSS("color-scheme", "dark");
     await floating.locator('[data-action="resume"]').click();
     await expect(page.locator(".record-banner")).toContainText("正在录音");
     const main = await app.browserWindow(page);

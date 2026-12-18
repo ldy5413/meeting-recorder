@@ -1,0 +1,73 @@
+/* Shared by the workspace, appearance previews and the recording overlay. */
+:root,
+[data-theme] {
+  color-scheme: light;
+  --bg: #f6f7fc;
+  --surface: #fff;
+  --fg: #20213c;
+  --muted: #62657d;
+  --border: #e2e4ef;
+  --accent: #6243d8;
+  --hero: #292454;
+  --mark: #9984f8;
+  --positive: #13725a;
+  --pending: #895308;
+  --danger: #ac2948;
+  --scrim: #16152c55;
+}
+[data-theme="forest"] {
+  --bg: #f2f7f5;
+  --fg: #142f2c;
+  --muted: #536e68;
+  --border: #dbe8e3;
+  --accent: #087260;
+  --hero: #103633;
+  --mark: #33b092;
+}
+[data-theme="coast"] {
+  --bg: #f1f6fc;
+  --fg: #152c4c;
+  --muted: #546980;
+  --border: #d9e5f1;
+  --accent: #135db7;
+  --hero: #13325c;
+  --mark: #5099ed;
+}
+[data-theme="amber"] {
+  --bg: #fcf6f1;
+  --surface: #fffefd;
+  --fg: #42282a;
+  --muted: #795e58;
+  --border: #eedfd6;
+  --accent: #ac421c;
+  --hero: #502338;
+  --mark: #e57e56;
+}
+[data-theme="night"] {
+  color-scheme: dark;
+  --bg: #101421;
+  --surface: #1a2031;
+  --fg: #eef2ff;
+  --muted: #a7b3cb;
+  --border: #303a50;
+  --accent: #93baff;
+  --hero: #101a38;
+  --mark: #5e99f8;
+  --positive: #6cdbc0;
+  --pending: #ffca80;
+  --danger: #ff93a6;
+  --scrim: #050812a8;
+}
+:root,
+[data-theme] {
+  --primary: light-dark(var(--accent), #365fc6);
+  --primary-hover: color-mix(in srgb, var(--primary) 85%, black);
+  --accent-soft: color-mix(in srgb, var(--accent) 11%, var(--surface));
+  --accent-border: color-mix(in srgb, var(--accent) 36%, var(--border));
+  --fg-soft: color-mix(in srgb, var(--fg) 5%, var(--surface));
+  --recording-bar: linear-gradient(
+    110deg,
+    var(--hero),
+    color-mix(in srgb, var(--hero) 46%, var(--primary))
+  );
+}

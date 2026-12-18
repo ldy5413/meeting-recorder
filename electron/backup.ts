@@ -189,6 +189,7 @@ export async function stageRestore(archive: string, library: string) {
                   .object({
                     revision: z.number().int().min(0),
                     frames: z.array(FrameSchema),
+                    topicFiltered: z.boolean().optional(),
                   })
                   .optional(),
               }),

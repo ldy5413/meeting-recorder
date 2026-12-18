@@ -1,7 +1,7 @@
 import { localizeMessage, t } from "./i18n";
 import { useRef, useState, type ReactNode } from "react";
 import type { Answer, Evidence, Request, State } from "../shared/types";
-import { PageHeading } from "./AppShell";
+import { Icon, PageHeading } from "./AppShell";
 
 export function MeetingAsk({
   state,
@@ -45,80 +45,6 @@ export function MeetingAsk({
         description={t("在会议之间寻找答案，也保留每一条依据。")}
       />
       <div className="content-container ask-layout">
-        <section className="ask-main section">
-          <form
-            className="question-card"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!valid || busy) return;
-              if (from && to && from > to) {
-                setError(t("开始日期不能晚于结束日期。"));
-                return;
-              }
-              const request = ++generation.current;
-              setBusy(true);
-              setError("");
-              setAnswer(null);
-              void run({ op: "ask", question, projectId, meetingId, from, to })
-                .then((result) => {
-                  if (request === generation.current) setAnswer(result);
-                })
-                .catch((e) => {
-                  if (request === generation.current) setError(e.message);
-                })
-                .finally(() => {
-                  if (request === generation.current) setBusy(false);
-                });
-            }}
-          >
-            <label htmlFor="meeting-question">{t("向会议提问")}</label>
-            <textarea
-              id="meeting-question"
-              aria-label={t("你的问题")}
-              required
-              maxLength={4000}
-              rows={4}
-              value={question}
-              onChange={(e) => {
-                setQuestion(e.target.value);
-                resetAnswer();
-              }}
-              placeholder={t("例如：这个项目的技术方案发生过哪些变化？")}
-            />
-            <div className="question-footer">
-              <span className="meta">{t("回答保留时间戳与原文依据")}</span>
-              <button className="primary" disabled={busy || !valid}>
-                {busy ? t("正在检索与核对…") : t("✧ 查询原文并回答")}
-              </button>
-            </div>
-          </form>
-          {error && (
-            <p role="alert" className="warning">
-              {localizeMessage(error ?? "")}
-            </p>
-          )}
-          <div aria-live="polite">
-            {answer ? (
-              <article className="answer">
-                <h2>{t("回答")}</h2>
-                <p>{answer.text}</p>
-                {refs(answer.evidence)}
-                <small>{localizeMessage(answer.coverage ?? "")}</small>
-              </article>
-            ) : (
-              <div className="empty-state">
-                <h2>{busy ? t("正在核对会议依据") : t("不止找到一句话")}</h2>
-                <p>
-                  {busy
-                    ? t("检索和回答使用你配置的服务，请稍候。")
-                    : t(
-                        "连同发言人、时间和上下文一起查看，分清已经做出的决定与仍在讨论的建议。",
-                      )}
-                </p>
-              </div>
-            )}
-          </div>
-        </section>
         <aside className="ask-scope">
           <h2>{t("检索范围")}</h2>
           <div className="scope-fields">
@@ -186,6 +112,83 @@ export function MeetingAsk({
             </p>
           )}
         </aside>
+        <section className="ask-main section">
+          <form
+            className="question-card"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!valid || busy) return;
+              if (from && to && from > to) {
+                setError(t("开始日期不能晚于结束日期。"));
+                return;
+              }
+              const request = ++generation.current;
+              setBusy(true);
+              setError("");
+              setAnswer(null);
+              void run({ op: "ask", question, projectId, meetingId, from, to })
+                .then((result) => {
+                  if (request === generation.current) setAnswer(result);
+                })
+                .catch((e) => {
+                  if (request === generation.current) setError(e.message);
+                })
+                .finally(() => {
+                  if (request === generation.current) setBusy(false);
+                });
+            }}
+          >
+            <label htmlFor="meeting-question">
+              <Icon name="ask" />
+              {t("向会议提问")}
+            </label>
+            <textarea
+              id="meeting-question"
+              aria-label={t("你的问题")}
+              required
+              maxLength={4000}
+              rows={4}
+              value={question}
+              onChange={(e) => {
+                setQuestion(e.target.value);
+                resetAnswer();
+              }}
+              placeholder={t("例如：这个项目的技术方案发生过哪些变化？")}
+            />
+            <div className="question-footer">
+              <span className="meta">{t("回答保留时间戳与原文依据")}</span>
+              <button className="primary" disabled={busy || !valid}>
+                {busy ? t("正在检索与核对…") : t("✧ 查询原文并回答")}
+              </button>
+            </div>
+          </form>
+          {error && (
+            <p role="alert" className="warning">
+              {localizeMessage(error ?? "")}
+            </p>
+          )}
+          <div aria-live="polite">
+            {answer ? (
+              <article className="answer">
+                <h2>{t("回答")}</h2>
+                <p>{answer.text}</p>
+                {refs(answer.evidence)}
+                <small>{localizeMessage(answer.coverage ?? "")}</small>
+              </article>
+            ) : (
+              <div className="empty-state">
+                <h2>{busy ? t("正在核对会议依据") : t("不止找到一句话")}</h2>
+                <p>
+                  {busy
+                    ? t("检索和回答使用你配置的服务，请稍候。")
+                    : t(
+                        "连同发言人、时间和上下文一起查看，分清已经做出的决定与仍在讨论的建议。",
+                      )}
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
       </div>
     </>
   );

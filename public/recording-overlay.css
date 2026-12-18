@@ -1,12 +1,5 @@
 :root {
-  --bg: oklch(99% 0.002 240);
-  --surface: oklch(100% 0 0);
-  --fg: oklch(18% 0.012 250);
-  --muted: oklch(54% 0.012 250);
-  --border: oklch(92% 0.005 250);
-  --accent: oklch(58% 0.18 255);
-  --recording: oklch(from var(--accent) 0.72 0.19 25);
-  --graphite: color-mix(in oklch, var(--fg) 76%, var(--muted));
+  --recording: #ff788d;
 }
 body {
   margin: 7px;
@@ -19,7 +12,7 @@ body {
     system-ui,
     sans-serif;
   font-variant-numeric: tabular-nums;
-  color: var(--surface);
+  color: white;
 }
 .card,
 header,
@@ -30,7 +23,7 @@ button {
 }
 .card {
   app-region: drag;
-  background: var(--graphite);
+  background: var(--recording-bar);
   border-radius: 12px;
   box-shadow: 0 2px 7px rgb(0 0 0 / 25%);
   padding: 4px;
@@ -74,7 +67,7 @@ button {
   font-weight: 600;
 }
 button:hover {
-  background: color-mix(in oklch, var(--surface) 14%, transparent);
+  background: #ffffff24;
 }
 button:focus-visible {
   outline: 2px solid currentColor;
@@ -84,7 +77,7 @@ button:focus-visible {
   color: var(--recording);
 }
 .paused header i {
-  background: var(--border);
+  background: #ffffffaa;
   box-shadow: none;
 }
 .paused .pause,
@@ -142,9 +135,9 @@ body:not([data-reminder=""]) #stop:hover {
   background: var(--border);
 }
 #continue {
-  color: var(--surface);
-  background: oklch(from var(--accent) calc(l - 0.035) c h);
+  color: white;
+  background: var(--primary);
 }
 #continue:hover {
-  background: oklch(from var(--accent) calc(l - 0.095) c h);
+  background: var(--primary-hover);
 }

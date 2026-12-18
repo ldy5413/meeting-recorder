@@ -15,6 +15,8 @@ import {
   ProjectDefaults,
 } from "./Configuration";
 import { analysisMarkdown, contextOf } from "../shared/analysis";
+import { applyStoredTheme } from "../shared/appearance";
+import { AppearanceSettings } from "./AppearanceSettings";
 import { LanguageSettings } from "./LanguageSettings";
 import { labelsFor } from "../shared/language";
 import { speakerCount, speakerIds } from "../shared/speakers";
@@ -35,7 +37,13 @@ import { RecordingSettings } from "./RecordingSettings";
 import { RecordPanel } from "./RecordPanel";
 import { VideoPanel } from "./VideoPanel";
 import { MediaFiles } from "./MediaFiles";
-import { Sidebar, WorkspaceHeader, PageHeading, type Page } from "./AppShell";
+import {
+  Icon,
+  Sidebar,
+  WorkspaceHeader,
+  PageHeading,
+  type Page,
+} from "./AppShell";
 import { MeetingLibrary } from "./MeetingLibrary";
 import { EvidencePanel, type ResolvedCitation } from "./EvidencePanel";
 import { ProjectTracking, type ProposalSelection } from "./ProjectTracking";
@@ -531,6 +539,15 @@ function App() {
           expanded={menuOpen}
           menu={() => setMenuOpen((v) => !v)}
           search={searchLibrary}
+          appearance={() => {
+            setSettingsTab("appearance");
+            navigate("settings");
+          }}
+          query={filter}
+          setQuery={(value) => {
+            setFilter(value);
+            document.getElementById("main-content")?.scrollTo({ top: 0 });
+          }}
         />
         <main className="page-scroll" id="main-content">
           {error && !modal && (
@@ -634,6 +651,7 @@ function App() {
               create={() => openCreate()}
               importMedia={() => openCreate("import")}
               tracking={() => navigate("tracking")}
+              ask={() => navigate("ask")}
             />
           )}
           {page === "tracking" && (
@@ -677,19 +695,21 @@ function App() {
               <div className="content-container settings-layout">
                 <nav className="settings-nav" aria-label={t("设置分类")}>
                   {[
-                    ["services", t("服务与权限")],
-                    ["recording", t("录制与防忘停")],
-                    ["templates", t("分析模板")],
-                    ["language", t("语言")],
-                    ["backup", t("备份与恢复")],
-                    ["preferences", t("阅读偏好")],
-                  ].map(([id, name]) => (
+                    ["services", "shield", t("服务与权限")],
+                    ["recording", "mic", t("录制与防忘停")],
+                    ["templates", "template", t("分析模板")],
+                    ["appearance", "palette", t("外观")],
+                    ["language", "language", t("语言")],
+                    ["backup", "database", t("备份与恢复")],
+                    ["preferences", "note", t("阅读偏好")],
+                  ].map(([id, icon, name]) => (
                     <button
                       key={id}
                       className={settingsTab === id ? "active" : ""}
                       aria-current={settingsTab === id ? "page" : undefined}
                       onClick={() => setSettingsTab(id)}
                     >
+                      <Icon name={icon} />
                       {name}
                     </button>
                   ))}
@@ -699,6 +719,8 @@ function App() {
                     <TemplateManager templates={state.templates} run={run} />
                   ) : settingsTab === "recording" ? (
                     <RecordingSettings state={state} run={run} />
+                  ) : settingsTab === "appearance" ? (
+                    <AppearanceSettings />
                   ) : settingsTab === "language" ? (
                     <LanguageSettings state={state} run={run} />
                   ) : settingsTab === "preferences" ? (
@@ -762,6 +784,7 @@ function App() {
                     disabled={!!meeting.deletedAt}
                     onClick={() => setModal("edit")}
                   >
+                    <Icon name="settings" />
                     {t("编辑信息")}
                   </button>
                 </div>
@@ -808,7 +831,7 @@ function App() {
                     </>
                   )}
                   <label>
-                    {t("转写语言")}
+                    <span>{t("转写语言")}</span>
                     <select
                       aria-label={t("转写语言")}
                       disabled={busy || meetingBusy}
@@ -887,6 +910,7 @@ function App() {
                   )}
                   {!meeting.deletedAt && (
                     <button
+                      className="delete-action"
                       disabled={
                         meetingBusy ||
                         meeting.status === "recording" ||
@@ -897,6 +921,7 @@ function App() {
                         setModal("delete-meeting");
                       }}
                     >
+                      <Icon name="trash" />
                       {t("删除会议")}
                     </button>
                   )}
@@ -938,7 +963,9 @@ function App() {
                 disabled={!!meeting.deletedAt}
                 onClick={() => setModal("context")}
               >
-                <span className="context-summary-icon">≡</span>
+                <span className="context-summary-icon">
+                  <Icon name="note" />
+                </span>
                 <span className="context-summary-copy">
                   <strong>{t("背景与关键词")}</strong>
                   <span>
@@ -1456,7 +1483,7 @@ function App() {
                     <p className="muted">
                       {useVisuals
                         ? t(
-                            "将先完成画面识别，再结合当时发言分析。选中的截图和相关文字会发送到已配置的分析服务。",
+                            "分析服务会根据整场讨论自动筛选画面内容。无音轨录像按展示内容分析。截图和相关文字会发送到已配置的分析服务。",
                           )
                         : t("本次仅使用转录，画面不会参与分析。")}
                     </p>
@@ -2121,6 +2148,19 @@ function AnalysisPanel({
         </p>
       </div>
     );
+  const citedFrameCount = new Set(
+    a.claims.flatMap((c) =>
+      c.evidence.flatMap((e) => (e.frameId ? [e.frameId] : [])),
+    ),
+  ).size;
+  const canRefreshLegacyReport =
+    a.id === meeting.analyses.at(-1)?.id &&
+    !!meeting.video &&
+    !meeting.deletedAt &&
+    meeting.segments.length > 0 &&
+    !!a.visual &&
+    !a.visual.topicFiltered &&
+    citedFrameCount > 0;
   return (
     <div className="panel">
       <div className="panel-heading analysis-heading">
@@ -2174,15 +2214,34 @@ function AnalysisPanel({
           ))}
         </select>
       </div>
+      {canRefreshLegacyReport && (
+        <p className="analysis-coverage">
+          {t("此报告使用了旧版画面分析。")}{" "}
+          <button
+            disabled={jobs.some(
+              (j) =>
+                j.meetingId === meeting.id &&
+                ["queued", "running"].includes(j.status),
+            )}
+            onClick={() =>
+              void run({
+                op: "job.start",
+                id: meeting.id,
+                kind: "analyze",
+                useVisuals: true,
+              })
+                .then(() => setChosen(""))
+                .catch(() => {})
+            }
+          >
+            {t("按会议主题重新分析")}
+          </button>
+        </p>
+      )}
       {view === "details" && (
         <p className="analysis-coverage">
           {a.visual
-            ? t("已结合 {p0} 张关键画面{p1}", {
-                p0: a.visual.frames.length,
-                p1: !meeting.segments.length
-                  ? " · 无音轨，仅分析展示内容"
-                  : "与转录",
-              })
+            ? t("本版条目引用了 {p0} 张关键画面", { p0: citedFrameCount })
             : t("仅使用转录 · 画面未参与本次分析")}
         </p>
       )}
@@ -2651,4 +2710,5 @@ function SettingsPanel({
     </>
   );
 }
+applyStoredTheme();
 createRoot(document.getElementById("root")!).render(<App />);

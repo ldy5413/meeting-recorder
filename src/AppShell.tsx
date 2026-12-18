@@ -5,10 +5,25 @@ import type { State } from "../shared/types";
 export type Page = "library" | "meeting" | "tracking" | "ask" | "settings";
 export function Icon({ name }: { name: string }) {
   const paths: Record<string, string> = {
-    note: "M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h5",
-    library: "M3 4h5v16H3z M12 4h3v16h-3z M19 4h2v16h-2z",
-    project: "M3 7h7l2-3h9v16H3z",
-    check: "m4 12 5 5L20 6",
+    palette:
+      "M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1.5-3.4A2.5 2.5 0 0 1 16.4 13.5H18a3 3 0 0 0 3-3C21 6.2 17 3 12 3z M7 12h.5 M10 8h.5 M15 8h.5",
+    wave: "M3 10v4 M7.5 6v12 M12 3v18 M16.5 7v10 M21 10v4",
+    note: "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z M14 3v6h6 M8 13h8 M8 17h5",
+    library: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+    project:
+      "M3 7V6a2 2 0 0 1 2-2h5l2.5 3H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M3 10h19",
+    check: "M21 12a9 9 0 1 1-5-8 M9 11l3 3 9-10",
+    ask: "M10 3H6a3 3 0 0 0-3 3v15l5-4h10a3 3 0 0 0 3-3v-2 M17 2q0 5 5 5-5 0-5 5 0-5-5-5 5 0 5-5Z M7 12h4",
+    mic: "M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0z M5 10v1a7 7 0 0 0 14 0v-1 M12 18v4 M9 22h6",
+    language:
+      "M3 5h12 M9 3v2 M5 9l6 6 M13 5c-1 7-5 10-10 12 M12 21l5-12 5 12 M14 17h6",
+    video: "M3 6h12v12H3z M15 10l6-4v12l-6-4",
+    trash: "M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7",
+    clock: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5l3 2",
+    shield: "M12 2 4 5v6q0 7 8 11 8-4 8-11V5z M9 12l2 2 4-4",
+    chevron: "m9 6 6 6-6 6",
+    workspace:
+      "M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M9 4v16",
     search: "M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14 M15 15l6 6",
     settings: "M4 7h16 M4 17h16 M8 4v6 M16 14v6",
     template: "M3 3h18v18H3z M3 8h18 M9 8v13",
@@ -66,16 +81,14 @@ export function Sidebar({
         ×
       </button>
       <button className="brand" onClick={() => navigate("library")}>
-        <span className="brand-mark">
-          <Icon name="note" />
-        </span>
+        <img className="brand-mark" src="./app-icon.png" alt="" />
         {t("会议手记")}
       </button>
-      <div className="workspace-label">{t("个人工作区")}</div>
       <button className="primary new" onClick={create}>
         {t("＋ 新建会议")}
       </button>
       <nav className="nav-group" aria-label={t("主要导航")}>
+        <div className="nav-label">{t("个人工作区")}</div>
         <button
           className={`nav-item ${page === "library" && !project ? "active" : ""}`}
           aria-current={page === "library" && !project ? "page" : undefined}
@@ -98,7 +111,7 @@ export function Sidebar({
           aria-current={page === "ask" ? "page" : undefined}
           onClick={() => navigate("ask")}
         >
-          <Icon name="search" />
+          <Icon name="ask" />
           {t("有据问答")}
         </button>
       </nav>
@@ -136,7 +149,7 @@ export function Sidebar({
           className="nav-item project-default-link"
           onClick={() => open("defaults")}
         >
-          <Icon name="project" />
+          <Icon name="settings" />
           {t("项目默认设置")}
         </button>
         <button
@@ -144,7 +157,7 @@ export function Sidebar({
           aria-label={t("服务与备份")}
           onClick={() => navigate("settings")}
         >
-          <Icon name="settings" />
+          <Icon name="database" />
           {t("设置与备份")}
         </button>
         <div className="profile">
@@ -163,12 +176,18 @@ export function WorkspaceHeader({
   page,
   menu,
   search,
+  appearance,
+  query,
+  setQuery,
   expanded,
   version,
 }: {
   page: Page;
   menu: () => void;
   search: () => void;
+  appearance: () => void;
+  query: string;
+  setQuery: (s: string) => void;
   expanded: boolean;
   version?: string;
 }) {
@@ -190,11 +209,48 @@ export function WorkspaceHeader({
         >
           <Icon name="menu" />
         </button>
-        <span className="crumb-project">{t("个人工作区")}</span>
-        <span>/</span>
+        <span className="crumb-project">
+          <Icon name="workspace" />
+          {t("个人工作区")}
+          <Icon name="chevron" />
+        </span>
         <strong>{names[page]}</strong>
       </div>
       <div className="topbar-end">
+        <span className="local-label row">
+          <Icon name="shield" />
+          {t("本地优先")}
+        </span>
+        {page === "library" ? (
+          <div className="search-field">
+            <Icon name="search" />
+            <input
+              type="search"
+              id="library-search"
+              aria-label={t("搜索会议")}
+              placeholder={t("搜索会议名称")}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {!query && <kbd>Ctrl K</kbd>}
+          </div>
+        ) : (
+          <button
+            className="icon-btn"
+            aria-label={t("搜索会议 Ctrl K")}
+            onClick={search}
+          >
+            <Icon name="search" />
+          </button>
+        )}
+        <button
+          className="icon-btn theme-shortcut"
+          aria-label={t("切换主题")}
+          title={t("切换主题")}
+          onClick={appearance}
+        >
+          <Icon name="palette" />
+        </button>
         <details
           className="about-menu"
           onKeyDown={(event) => {
@@ -207,25 +263,16 @@ export function WorkspaceHeader({
         >
           <summary>{t("关于")}</summary>
           <div className="about-content">
-            <strong>{t("会议手记")}</strong>
-            <p>Meeting Recorder</p>
+            <div className="about-brand">
+              <img src="./app-icon.png" alt="" width="40" height="40" />
+              <strong>{t("会议手记")}</strong>
+            </div>
             <p className="app-version">
               {t("版本")} {version ? `v${version}` : t("版本未知")}
             </p>
             <p>{t("录制会议、提炼纪要，按依据追溯结论。")}</p>
           </div>
         </details>
-        <span className="local-label row">
-          <Icon name="database" />
-          {t("本地优先")}
-        </span>
-        <button
-          className="icon-btn"
-          aria-label={t("搜索会议 Ctrl K")}
-          onClick={search}
-        >
-          <Icon name="search" />
-        </button>
       </div>
     </header>
   );

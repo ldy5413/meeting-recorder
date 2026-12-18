@@ -7,7 +7,8 @@ import { createServer } from "node:http";
 import { Store } from "../../electron/store";
 import { reportLabels } from "../../shared/language";
 import { minutesFixture } from "../minutes-fixture";
-import type { Analysis, Meeting } from "../../shared/types";
+import { languageHttpFixture } from "../language-fixture";
+import type { Analysis, Meeting, VisualFrame } from "../../shared/types";
 
 test("minutes default view, retry, template regeneration, evidence, history and short export", async () => {
   const directory = mkdtempSync(join(tmpdir(), "minutes-ui-"));
@@ -191,6 +192,176 @@ test("minutes default view, retry, template regeneration, evidence, history and 
     ).toBe(true);
     await page.screenshot({ path: "test-results/minutes-overview-en.png" });
     expect(errors).toEqual([]);
+  } finally {
+    await app.close();
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+test("re-analyzing a legacy mixed recording creates current minutes and preserves the old report", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "minutes-reanalyze-"));
+  const store = new Store(join(directory, "library", "library.sqlite"));
+  const created = store.createMeeting("样品评审", null);
+  const segment = {
+    id: randomUUID(),
+    start: 0,
+    end: 8,
+    speaker: "speaker-1",
+    text: "下周复核样品容量。",
+  };
+  const meeting = store.saveTranscript(created.id, 0, [segment], {});
+  const frame: VisualFrame = {
+    id: randomUUID(),
+    file: `${randomUUID()}.jpg`,
+    start: 2,
+    end: 8,
+    title: "私人对话",
+    text: "相册上传进度 73%",
+    excluded: false,
+    uncertain: "",
+    model: "fixture",
+    contentType: "content",
+    parameters: [],
+  };
+  meeting.audio = `${meeting.id}.mp4`;
+  meeting.mediaType = "video";
+  meeting.video = {
+    hasAudio: true,
+    width: 640,
+    height: 480,
+    duration: 8,
+    revision: 1,
+    extracted: true,
+    frames: [frame],
+  };
+  const old: Analysis = {
+    id: randomUUID(),
+    version: meeting.version,
+    created: new Date().toISOString(),
+    mode: "visual",
+    snapshot: store.snapshot(meeting),
+    visual: { revision: 1, frames: [frame] },
+    raw: "[]",
+    editedNotes: null,
+    claims: [
+      {
+        text: frame.text,
+        kind: "summary",
+        owner: null,
+        due: null,
+        change: "new",
+        targetId: null,
+        evidence: [{ frameId: frame.id, quote: frame.text }],
+      },
+    ],
+  };
+  const oldPoint = { text: frame.text, sourceIndices: [0] };
+  old.minutes = [
+    {
+      id: randomUUID(),
+      analysisId: old.id,
+      jobId: randomUUID(),
+      created: old.created,
+      language: {
+        requested: "zh-CN",
+        locale: "zh-CN",
+        labels: reportLabels["zh-CN"],
+      },
+      template: old.snapshot!.template,
+      additionalRequirements: "",
+      auditIds: [],
+      content: {
+        overview: [oldPoint],
+        sections: [{ title: "会议讨论", children: [], items: [oldPoint] }],
+      },
+    },
+  ];
+  meeting.analyses = [old];
+  store.put("meetings", meeting);
+  store.close();
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const part of req) body += part;
+    const content = JSON.parse(body).messages[1].content;
+    const data = JSON.parse(Array.isArray(content) ? content[0].text : content);
+    if (languageHttpFixture(data, res)) return;
+    let value;
+    if (data.proposedClaims)
+      value = { reviews: [{ index: 0, supported: true, reason: "发言原文" }] };
+    else if (data.sections) value = { supported: true };
+    else if (data.claims)
+      value = {
+        sections: [{ title: "样品复核", claimIndices: [0], children: [] }],
+      };
+    else if (data.frames) value = { claims: [] };
+    else
+      value = {
+        claims: [
+          {
+            kind: "todo",
+            text: segment.text,
+            owner: null,
+            due: null,
+            change: "new",
+            targetId: null,
+            evidence: [{ segmentId: segment.id, sourceId: "speech:0" }],
+          },
+        ],
+      };
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify({
+        choices: [
+          {
+            finish_reason: "stop",
+            message: { content: JSON.stringify(value) },
+          },
+        ],
+      }),
+    );
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  writeFileSync(
+    join(directory, "settings.json"),
+    JSON.stringify({
+      asrUrl: "http://localhost",
+      baseUrl: `http://127.0.0.1:${(server.address() as any).port}`,
+      model: "fixture",
+      contextBudget: 65536,
+      consent: true,
+      visualConsent: true,
+      uiLanguage: "zh-CN",
+    }),
+  );
+  const app = await electron.launch({
+    args: [".", "--lang=zh-CN"],
+    env: { ...process.env, MEETING_DATA_DIR: directory },
+  });
+  try {
+    const page = await app.firstWindow();
+    await page.locator(".meeting-row").click();
+    const overview = page.locator(".minutes-overview");
+    await expect(overview).toContainText(frame.text);
+    const regenerate = page.getByRole("button", {
+      name: "按会议主题重新分析",
+      exact: true,
+    });
+    await regenerate.click();
+    await expect(overview).toContainText(segment.text);
+    await expect(overview).not.toContainText(frame.text);
+    await expect(regenerate).toHaveCount(0);
+    const saved: Analysis[] = await page.evaluate(async (id) => {
+      const state = await (window as any).meeting.invoke({ op: "state" });
+      return state.meetings.find((m: Meeting) => m.id === id).analyses;
+    }, meeting.id);
+    expect(saved).toHaveLength(2);
+    expect(saved[0]).toEqual(old);
+    expect(saved[1].minutes).toHaveLength(1);
+    const versions = page.getByLabel("分析版本", { exact: true });
+    await expect(versions).toHaveValue(saved[1].id);
+    await versions.selectOption(old.id);
+    await expect(overview).toContainText(frame.text);
   } finally {
     await app.close();
     server.closeAllConnections();

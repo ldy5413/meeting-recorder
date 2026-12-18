@@ -1,4 +1,6 @@
 {
+  "build/icon.icns": "c0447de2c9fe0f55db8d64a0dbbad655fbc576fed09adbddb42e9dab4fd7cf0b",
+  "build/icon.ico": "4f1b64c057337f8bd7fca617eb0ea583a96e2fb7044d48e6ac3ea7296148be7c",
   "docs/design-review/ask.png": "5c6cbede0f85c33d66936693fd477eb7251b594a9f2dda09addab19c59936692",
   "docs/design-review/backup.png": "a24c53964322409b1a11701691d92368101e369aefa5fdfeea24286893a4ff7a",
   "docs/design-review/compact.png": "6b41a8fd484b919d7ba2986d3d6e93b8b72ae329213515ae1a4a4dfc5ce6b424",
@@ -8,5 +10,11 @@
   "docs/design-review/tracking.png": "ae6338c7b5e8e7b316e25782608c84d153aeb0f914994885fb8fad188b53ab10",
   "docs/design-review/workspace.png": "8ea9dc2f488db425c1820b03fd65ba74458c647577a8ee922a6580561d4c1b1c",
   "docs/design/meeting-redesign/reference/library-approved.png": "d1cfcf39164449eb6bf5e7777bba5e261a75769d0191d624ed25535a10410989",
-  "meeting-recorder-design-handoff.zip": "d8b0043fb88fe4025d8955267fdd52090f55f39c981e4aa9a5dc070ecf7a7151"
+  "meeting-recorder-design-handoff.zip": "d8b0043fb88fe4025d8955267fdd52090f55f39c981e4aa9a5dc070ecf7a7151",
+  "public/app-icon.png": "53c95d28dd773eeaabdd5ca7638abcb411b1070f1dcbcbd09d500cb59ec0dccd",
+  "src/amber.webp": "4243d47e7302c0f41d433436f083f90a1e1ad7d3b10d3cb176f243c9a9828b13",
+  "src/coast.webp": "51f03f9755956cd1bb475a8a756d3469c715bcfd98e0328424b9df581be81186",
+  "src/dusk.webp": "65ec5899924000a0b725079288d005ae6ec35d90397d8b74e57873434a9a0e7b",
+  "src/forest.webp": "a41d253ee7c71f5ea6d58b25455f2ddc390b0ecd15e76b7807d3a6efa453752f",
+  "src/night.webp": "f9b2866080a7dc69e7abcf48ff4ef01ea012984828040f69463a4adc6fef1cd8"
 }

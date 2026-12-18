@@ -52,7 +52,7 @@ export function VideoPanel({
       <div className="panel-heading">
         <h2>{t("关键画面")}</h2>
         <span>
-          {frames.filter((f) => !f.excluded).length} {t("张参与分析 ·")}{" "}
+          {frames.filter((f) => !f.excluded).length} {t("张可供分析 ·")}{" "}
           {frames.filter((f) => f.model).length} {t("张已识别")}
         </span>
       </div>
@@ -93,7 +93,7 @@ export function VideoPanel({
       {!frame ? (
         <p className="empty">
           {t(
-            "识别录像中的幻灯片、图表和演示内容。处理后可在这里核对画面，排除无关截图，再生成结合画面的纪要。",
+            "生成分析时会自动识别画面。你也可以在这里查看截图、核对引用或补充画面。",
           )}
         </p>
       ) : (

@@ -121,7 +121,7 @@ export interface AnalysisSnapshot extends MeetingContext {
 export interface Analysis {
   minutes?: MeetingMinutes[];
   language?: ResolvedLanguage;
-  visual?: { revision: number; frames: VisualFrame[] };
+  visual?: { revision: number; frames: VisualFrame[]; topicFiltered?: boolean };
   mode?: "audio" | "visual";
   snapshot?: AnalysisSnapshot;
   sections?: AnalysisSection[];

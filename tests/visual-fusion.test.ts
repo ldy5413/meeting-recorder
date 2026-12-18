@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store, validateClaims } from "../electron/store";
 import { Services } from "../electron/services";
+import { indexMeetingTopics } from "../electron/meeting-topics";
 import {
   withParameterDetails,
   parameterText,
@@ -20,6 +21,59 @@ import {
   type Meeting,
   type VisualFrame,
 } from "../shared/types";
+
+test("meeting topic retrieval fits UTF-8 budgets and preserves distant and unextracted speech", () => {
+  const segments = Array.from({ length: 24 }, (_, i) => ({
+    id: randomUUID(),
+    start: i * 65,
+    end: i * 65 + 3,
+    speaker: "unknown",
+    text: `评审第${i + 1}组独立的数据。${i === 14 ? "演示资料代号 Hyacinth。" : ""}`,
+  }));
+  const claims = segments.map((s, i) =>
+    ClaimSchema.parse({
+      kind: "summary",
+      text: `第${i + 1}组的评审`,
+      owner: null,
+      due: null,
+      change: "new",
+      targetId: null,
+      evidence: [{ segmentId: s.id, quote: s.text }],
+    }),
+  );
+  const frame: VisualFrame = {
+    id: randomUUID(),
+    file: `${randomUUID()}.jpg`,
+    start: 1800,
+    end: 1805,
+    title: "",
+    text: "Unrelated vocabulary",
+    uncertain: "",
+    excluded: false,
+  };
+  const select = indexMeetingTopics(segments, claims);
+  const budget = 1200;
+  const topics = select([frame], budget);
+  assert.ok(Buffer.byteLength(JSON.stringify(topics)) <= budget);
+  assert.ok(topics.length < segments.length);
+  assert.ok(
+    topics.some(
+      (t) =>
+        t.segmentId === segments.at(-1)!.id &&
+        t.reviewedTopic === claims.at(-1)!.text,
+    ),
+  );
+  const raw = indexMeetingTopics(segments, [])(
+    [{ ...frame, text: "Hyacinth" }],
+    budget,
+  );
+  assert.ok(
+    raw.some(
+      (t) => t.segmentId === segments[14].id && t.quote === segments[14].text,
+    ),
+  );
+  assert.ok(raw.every((t) => !t.reviewedTopic));
+});
 
 test("table facts remain available for novelty comparison despite repeated evidence; complete 13-parameter rows keep every reference", () => {
   const frame: VisualFrame = {
@@ -270,7 +324,7 @@ test("parameter conditions survive summarization, export and historical snapshot
   }
 });
 
-test("speech is analyzed once before visual additions; duplicate visual facts are rejected and baseline resumes after failure", async () => {
+test("mixed analysis preserves speech and relevant slide details while excluding unrelated desktop activity, including on retry", async () => {
   const root = mkdtempSync(join(tmpdir(), "visual-fusion-"));
   const audio = join(root, "audio");
   mkdirSync(audio);
@@ -283,15 +337,15 @@ test("speech is analyzed once before visual additions; duplicate visual facts ar
     start: 0,
     end: 8,
     speaker: "speaker_0",
-    text: "这是待评估方案。",
+    text: "请看样品容量表，这个方案还待评估。",
   };
-  const frames: VisualFrame[] = [0, 5].map((start) => ({
+  const frames: VisualFrame[] = [0, 5, 120].map((start) => ({
     id: randomUUID(),
     file: `${randomUUID()}.jpg`,
     start,
     end: start + 5,
     title: "方案",
-    text: "容量 80 Ah",
+    text: "容量 80 Ah\n聊天窗口：「样品容量表」个人相册上传进度 73%，准备打印旅行照片。",
     uncertain: "",
     excluded: false,
     model: "test",
@@ -306,11 +360,14 @@ test("speech is analyzed once before visual additions; duplicate visual facts ar
       },
     ],
   }));
+  // A different parameter is shown late, after the capacity discussion.
+  frames[2].text = "容量 91 Ah";
+  frames[2].parameters![0].value = "91";
   frames.forEach((f) => writeFileSync(join(root, "frames", f.file), "image"));
   m.video = {
     width: 100,
     height: 100,
-    duration: 10,
+    duration: 125,
     hasAudio: true,
     revision: 1,
     extracted: true,
@@ -337,9 +394,11 @@ test("speech is analyzed once before visual additions; duplicate visual facts ar
     fail = true;
   let omitNovel = true,
     feedbackSeen = false;
+  let omitRelevance = true,
+    relevanceFeedbackSeen = false;
   let malformedReference = true,
     referenceFeedbackSeen = false;
-  service.chat = async (_prompt, value: any) => {
+  service.chat = async (prompt, value: any) => {
     const language = languageFixture(value);
     if (language) return language;
     let result: unknown;
@@ -348,20 +407,39 @@ test("speech is analyzed once before visual additions; duplicate visual facts ar
         !value.proposedClaims.some((c: Claim) => c.text === "重复语音候选"),
       );
       if (value.validationError?.includes("novel")) feedbackSeen = true;
-      if (value.frames)
+      if (value.validationError?.includes("meetingRelated"))
+        relevanceFeedbackSeen = true;
+      if (value.frames) {
+        assert.match(prompt, /"meetingRelated":true/);
+        if (value.frames[0].id !== frames[2].id) {
+          assert.ok(
+            value.proposedClaims.some(
+              (c: Claim) => c.text === "准备打印旅行照片。",
+            ),
+          );
+          assert.ok(
+            value.proposedClaims.some(
+              (c: Claim) => c.text === "「样品容量表」个人相册上传进度 73%",
+            ),
+          );
+        }
         assert.ok(
           value.existingClaims.some((c: Claim) => c.text === "方案仍待评估"),
         );
+      }
       if (value.frames && fail) {
         fail = false;
         throw new Error("temporary image review failure");
       }
       result = {
-        reviews: value.proposedClaims.map((_: unknown, index: number) => ({
+        reviews: value.proposedClaims.map((claim: Claim, index: number) => ({
           index,
           supported: true,
-          novel: !value.existingClaims?.some((c: Claim) =>
-            c.text.startsWith("画面容量为80 Ah"),
+          meetingRelated: claim.text !== "「样品容量表」个人相册上传进度 73%",
+          topicSegmentId:
+            claim.text === "准备打印旅行照片。" ? randomUUID() : segment.id,
+          novel: !value.existingClaims?.some(
+            (c: Claim) => c.text === claim.text,
           ),
           reason: "fixture",
         })),
@@ -369,6 +447,10 @@ test("speech is analyzed once before visual additions; duplicate visual facts ar
       if (value.frames && omitNovel) {
         omitNovel = false;
         (result as any).reviews.forEach((r: any) => delete r.novel);
+      }
+      if (value.frames?.[0].id === frames[1].id && omitRelevance) {
+        omitRelevance = false;
+        (result as any).reviews.forEach((r: any) => delete r.meetingRelated);
       }
     } else if (value.sections) result = { supported: true };
     else if (value.claims)
@@ -384,15 +466,30 @@ test("speech is analyzed once before visual additions; duplicate visual facts ar
     else {
       if (value.frames) {
         visualCalls++;
+        assert.match(prompt, /全场议题/);
+        assert.ok(
+          value.meetingTopics.some(
+            (t: { segmentId: string; quote: string; reviewedTopic?: string }) =>
+              t.segmentId === segment.id &&
+              t.quote === segment.text &&
+              t.reviewedTopic === "方案仍待评估",
+          ),
+        );
         assert.equal(value.existingClaims, undefined);
         if (value.validationError?.includes("参数引用"))
           referenceFeedbackSeen = true;
-      } else speechCalls++;
+      } else {
+        assert.doesNotMatch(prompt, /图表计数须逐一核对/);
+        speechCalls++;
+      }
+      const distant = value.frames?.[0].id === frames[2].id;
+      const capacity = distant ? "91" : "80";
+      if (distant) assert.deepEqual(value.segments, []);
       result = {
         claims: [
           {
             kind: "summary",
-            text: value.frames ? "画面容量为80 Ah" : "方案仍待评估",
+            text: value.frames ? `画面容量为${capacity} Ah` : "方案仍待评估",
             owner: null,
             due: null,
             targetId: null,
@@ -401,7 +498,7 @@ test("speech is analyzed once before visual additions; duplicate visual facts ar
               ? { parameterRefs: [{ frameId: value.frames[0].id, index: 0 }] }
               : {}),
             evidence: value.frames
-              ? [{ frameId: value.frames[0].id, quote: "容量 80 Ah" }]
+              ? [{ frameId: value.frames[0].id, quote: `容量 ${capacity} Ah` }]
               : [{ segmentId: segment.id, quote: segment.text }],
           },
         ],
@@ -412,16 +509,33 @@ test("speech is analyzed once before visual additions; duplicate visual facts ar
           { segmentId: segment.id, quote: segment.text },
         ];
       }
-      if (value.frames)
-        (result as any).claims.push({
-          kind: "summary",
-          text: "重复语音候选",
-          owner: null,
-          due: null,
-          targetId: null,
-          change: "new",
-          evidence: [{ segmentId: segment.id, quote: segment.text }],
-        });
+      if (value.frames && !distant)
+        for (const [text, evidence] of [
+          ["重复语音候选", [{ segmentId: segment.id, quote: segment.text }]],
+          [
+            "准备打印旅行照片。",
+            [{ frameId: value.frames[0].id, quote: "准备打印旅行照片。" }],
+          ],
+          [
+            "「样品容量表」个人相册上传进度 73%",
+            [
+              {
+                frameId: value.frames[0].id,
+                quote: "「样品容量表」个人相册上传进度 73%",
+              },
+              { segmentId: segment.id, sourceId: "speech:0" },
+            ],
+          ],
+        ])
+          (result as any).claims.push({
+            kind: "summary",
+            text,
+            owner: null,
+            due: null,
+            targetId: null,
+            change: "new",
+            evidence,
+          });
     }
     return { value: result, raw: JSON.stringify(result) };
   };
@@ -431,26 +545,51 @@ test("speech is analyzed once before visual additions; duplicate visual facts ar
   try {
     const job = service.start(m.id, "analyze", true);
     await wait();
-    assert.equal(store.get<Job>("jobs", job.id).status, "failed");
-    assert.equal(store.get<Job>("jobs", job.id).checkpoint?.length, 1);
+    const failed = store.get<Job>("jobs", job.id);
+    assert.equal(failed.status, "failed", failed.error ?? "");
+    assert.equal(failed.checkpoint?.length, 1);
+    // Simulate an interrupted older build that had already approved the desktop frame.
+    failed.analysisPipeline = 5;
+    failed.checkpoint!.push(
+      JSON.stringify({
+        claims: [
+          {
+            ...JSON.parse(failed.checkpoint![0]).claims[0],
+            text: "旧画面条目",
+          },
+        ],
+        verificationRaw: "{}",
+      }),
+    );
+    store.put("jobs", failed);
     service.retry(job.id);
     await wait();
     assert.equal(store.get<Job>("jobs", job.id).status, "complete");
     assert.equal(speechCalls, 1);
     assert.equal(feedbackSeen, true);
-    assert.equal(visualCalls, 4);
+    assert.equal(relevanceFeedbackSeen, true);
+    assert.equal(visualCalls, 5);
     assert.equal(referenceFeedbackSeen, true);
     assert.ok(
       store
         .get<Job>("jobs", job.id)
-        .checkpoint!.slice(1)
-        .every((raw) => JSON.parse(raw).discardedSpeechOnly === 1),
+        .checkpoint!.slice(1, 3)
+        .every(
+          (raw) =>
+            JSON.parse(raw).discardedSpeechOnly === 1 &&
+            JSON.parse(raw).discardedUnlinkedVisual === 2,
+        ),
     );
     assert.deepEqual(
       store
         .get<Meeting>("meetings", m.id)
         .analyses[0].claims.map((c) => c.text.split("\n")[0]),
-      ["方案仍待评估", "画面容量为80 Ah"],
+      ["方案仍待评估", "画面容量为80 Ah", "画面容量为91 Ah"],
+    );
+    assert.ok(
+      store
+        .get<Meeting>("meetings", m.id)
+        .analyses[0].claims[2].evidence.every((e) => !!e.frameId),
     );
   } finally {
     store.close();

@@ -1,5 +1,5 @@
 import { count, uiLocale, t } from "./i18n";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Meeting, State } from "../shared/types";
 import { speakerCount } from "../shared/speakers";
 import { Icon, PageHeading } from "./AppShell";
@@ -20,6 +20,7 @@ export function MeetingLibrary({
   create,
   importMedia,
   tracking,
+  ask,
   trash,
 }: {
   state: State;
@@ -30,10 +31,12 @@ export function MeetingLibrary({
   create: () => void;
   importMedia: () => void;
   tracking: () => void;
+  ask: () => void;
   trash: () => void;
 }) {
   const [filter, setFilter] = useState("all");
   const [limit, setLimit] = useState(50);
+  useEffect(() => setLimit(50), [query]);
   const meetings = state.meetings
     .filter((m) => inProject(m, project))
     .sort(
@@ -47,7 +50,8 @@ export function MeetingLibrary({
       (filter === "all" ||
         (filter === "ready" ? m.segments.length > 0 : !m.segments.length)),
   );
-  const featured = meetings[0];
+  const onboarding = !meetings.length && !query.trim();
+  const featured = !query.trim() && filter === "all" ? meetings[0] : undefined;
   const overview = featured
     ? currentMinutes(featured)
         ?.content.overview.map((p) => p.text)
@@ -57,7 +61,7 @@ export function MeetingLibrary({
   const timeline =
     featured?.segments.reduce<number[]>((parts, segment, index) => {
       const bucket = Math.floor(
-        index / Math.max(1, Math.ceil(featured.segments.length / 100)),
+        index / Math.max(1, Math.ceil(featured.segments.length / 32)),
       );
       parts[bucket] = (parts[bucket] ?? 0) + segment.end - segment.start;
       return parts;
@@ -70,240 +74,245 @@ export function MeetingLibrary({
     <>
       <PageHeading title={title} description={t("把讨论留存，把下一步理清。")}>
         <button className="btn" onClick={trash}>
+          <Icon name="trash" />
           {t("最近删除")}
         </button>
-        <button className="btn" onClick={importMedia}>
-          <Icon name="upload" />
-          {t("导入音视频")}
-        </button>
+        {!onboarding && (
+          <button className="btn primary" onClick={importMedia}>
+            <Icon name="upload" />
+            {t("导入音视频")}
+          </button>
+        )}
       </PageHeading>
       <div className="content-container library-page">
-        {featured ? (
-          <section
-            className="featured-meeting section"
-            aria-label={t("会议速览")}
-          >
-            <div className="featured-main">
-              <div className="featured-kicker">{t("会议速览")}</div>
-              <h2>{featured.title}</h2>
-              <p className="featured-excerpt">
-                {overview ||
-                  (featured.segments[0]
-                    ? `「${featured.segments[0].text}」`
-                    : t("录音与录像归入同一场会议，背景和关键词随会议保存。"))}
-              </p>
-              <div className="featured-footer">
-                <span className="featured-meta">
-                  {state.projects.find((p) => p.id === featured.projectId)
-                    ?.name ?? t("未归入项目")}{" "}
-                  · {count("speaker", speakerCount(featured.segments))}
-                  <br />
-                  {new Date(
-                    featured.occurredAt ?? featured.created,
-                  ).toLocaleString(uiLocale())}
-                </span>
-                <button
-                  className="featured-open"
-                  onClick={() => open(featured)}
-                >
-                  {t("打开会议")}
-                  <span>
-                    <Icon name="arrow" />
-                  </span>
-                </button>
+        {onboarding ? (
+          <>
+            <section className="library-hero library-empty">
+              <div className="featured-kicker">
+                <Icon name="wave" />
+                {t("会议手记")}
               </div>
-            </div>
-            <div className="featured-time">
-              <span className="featured-time-label">
-                {featured.segments.length
-                  ? t("转录覆盖时长")
-                  : t("等待开始记录")}
-              </span>
-              <div className="featured-duration">
-                {featured.segments.length
-                  ? formatTime(durationOf(featured))
-                  : "—"}
-              </div>
-              {!!featured.segments.length && (
-                <>
-                  <div
-                    className="featured-timeline"
-                    aria-label={t("{p0} 段原文的时长分布", {
-                      p0: featured.segments.length,
-                    })}
-                  >
-                    {timeline.map((duration, index) => (
-                      <span
-                        key={index}
-                        style={{ flex: Math.max(0.1, duration) }}
-                      />
-                    ))}
-                  </div>
-                  <div className="featured-scale">
-                    <span>00:00</span>
-                    <span>{formatTime(durationOf(featured))}</span>
-                  </div>
-                </>
-              )}
-              <span className="featured-segments">
-                {featured.segments.length
-                  ? t("{p0} 段原文 · 均可定位核对", {
-                      p0: featured.segments.length,
-                    })
-                  : t("开始录音或导入已有资料")}
-              </span>
-            </div>
-          </section>
-        ) : (
-          <section className="empty-state library-empty">
-            <Icon name="note" />
-            <h2>
-              <span>{t("从一次会议，")}</span>
-              {t("到持续推进的项目。")}
-            </h2>
-            <p>
-              {t("录下讨论，校对原文，整理决策与待办。")}
-              <br />
-              {t("每一项结论，都能回到它的出处。")}
-            </p>
-            <button className="primary" onClick={create}>
-              {t("＋ 创建第一场会议")}
-            </button>
-          </section>
-        )}
-        <section className="section library-list" aria-label={t("会议列表")}>
-          <div className="library-tools">
-            <div
-              className="segmented"
-              role="group"
-              aria-label={t("会议状态筛选")}
-            >
-              {[
-                ["all", t("全部会议")],
-                ["ready", t("已有转录")],
-                ["empty", t("待处理")],
-              ].map(([value, label]) => (
-                <button
-                  key={value}
-                  className={filter === value ? "active" : ""}
-                  aria-pressed={filter === value}
-                  onClick={() => {
-                    setFilter(value);
-                    setLimit(50);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div className="search-field">
-              <Icon name="search" />
-              <input
-                id="library-search"
-                aria-label={t("搜索会议")}
-                placeholder={t("搜索会议名称")}
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setLimit(50);
-                }}
-              />
-            </div>
-          </div>
-          <div className="log-list">
-            <div className="log-heading">
-              <span>{t("会议名称")}</span>
-              <span>{t("所属项目")}</span>
-              <span>{t("处理状态")}</span>
-              <span>{t("时长")}</span>
-            </div>
-            {filtered.slice(0, limit).map((m) => {
-              const status = meetingStatus(m, state.jobs);
-              return (
-                <button
-                  className="meeting-row"
-                  key={m.id}
-                  onClick={() => open(m)}
-                >
-                  <span className="meeting-name">
-                    <span className="file-icon">
-                      <Icon name="note" />
-                    </span>
-                    <span>
-                      <strong>{m.title}</strong>
-                      <small>
-                        {new Date(m.occurredAt ?? m.created).toLocaleDateString(
-                          uiLocale(),
-                        )}{" "}
-                        · {count("segment", m.segments.length)}
-                      </small>
-                    </span>
-                  </span>
-                  <span className="meeting-project">
-                    {state.projects.find((p) => p.id === m.projectId)?.name ??
-                      t("未归入项目")}
-                  </span>
-                  <span className={`status ${status.tone}`}>{status.text}</span>
-                  <span className="num meeting-duration">
-                    {durationOf(m)
-                      ? formatTime(durationOf(m))
-                      : m.video?.duration
-                        ? formatTime(m.video.duration)
-                        : "—"}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          {!filtered.length && !!meetings.length && (
-            <div className="empty-state">
-              <h3>{t("没有匹配的会议")}</h3>
-              <p>{t("试试其他名称或处理状态。")}</p>
-              <button
-                onClick={() => {
-                  setQuery("");
-                  setFilter("all");
-                }}
-              >
-                {t("清除筛选")}
-              </button>
-            </div>
-          )}
-          {filtered.length > limit && (
-            <button onClick={() => setLimit((n) => n + 50)}>
-              {t("加载更多会议")}
-            </button>
-          )}
-          <footer className="library-footer">
-            <span>{count("meeting", filtered.length)}</span>
-            <span>
-              {t("本地会议库 ·")} {count("project", state.projects.length)}
-            </span>
-          </footer>
-        </section>
-        <section className="library-onboarding section">
-          <div className="row">
-            <span className="onboarding-num">01 /</span>
-            <div>
-              <h3>{t("把资料放在一起")}</h3>
-              <p>{t("录音与录像归入同一场会议，背景和关键词随会议保存。")}</p>
-              <button className="btn btn-ghost" onClick={create}>
-                {t("录制新会议")}
-              </button>
-            </div>
-          </div>
-          <div className="row">
-            <span className="onboarding-num">02 /</span>
-            <div>
-              <h3>{t("把结论落实到项目")}</h3>
-              <p>{t("核对后确认待办和决策，持续记录负责人、状态与变化。")}</p>
-              <button className="btn btn-ghost" onClick={tracking}>
-                {t("查看项目追踪")}
+              <h2>
+                <span>{t("从一次会议，")}</span> {t("到持续推进的项目。")}
+              </h2>
+              <p>{t("录下讨论，校对原文，整理决策与待办。")}</p>
+              <button className="hero-action" onClick={create}>
+                {t("＋ 创建第一场会议")}
                 <Icon name="arrow" />
               </button>
-            </div>
-          </div>
-        </section>
+            </section>
+            <section className="library-onboarding">
+              <button onClick={importMedia} aria-label={t("导入音视频")}>
+                <span className="file-icon">
+                  <Icon name="upload" />
+                </span>
+                <strong>{t("导入音视频")}</strong>
+                <small>
+                  {t("录音与录像归入同一场会议，背景和关键词随会议保存。")}
+                </small>
+                <Icon name="arrow" />
+              </button>
+              <button onClick={tracking} aria-label={t("查看项目追踪")}>
+                <span className="file-icon">
+                  <Icon name="check" />
+                </span>
+                <strong>{t("把结论落实到项目")}</strong>
+                <small>
+                  {t("核对后确认待办和决策，持续记录负责人、状态与变化。")}
+                </small>
+                <Icon name="arrow" />
+              </button>
+              <button onClick={ask} aria-label={t("向会议提问")}>
+                <span className="file-icon">
+                  <Icon name="ask" />
+                </span>
+                <strong>{t("向会议提问")}</strong>
+                <small>{t("在会议之间寻找答案，也保留每一条依据。")}</small>
+                <Icon name="arrow" />
+              </button>
+            </section>
+          </>
+        ) : (
+          <>
+            {featured && (
+              <section
+                className="library-hero featured-meeting"
+                aria-label={t("会议速览")}
+              >
+                <div className="featured-kicker">
+                  <Icon name="wave" />
+                  {t("会议速览")}
+                </div>
+                <h2 title={featured.title}>{featured.title}</h2>
+                <div className="featured-meta">
+                  <Icon name="clock" />
+                  {new Date(
+                    featured.occurredAt ?? featured.created,
+                  ).toLocaleString(uiLocale(), {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  })}
+                  <span>·</span>
+                  <span className="featured-project">
+                    {state.projects.find((p) => p.id === featured.projectId)
+                      ?.name ?? t("未归入项目")}
+                  </span>
+                  {!!featured.segments.length && (
+                    <> · {count("speaker", speakerCount(featured.segments))}</>
+                  )}
+                </div>
+                <p className="featured-excerpt">
+                  {overview ||
+                    (featured.segments[0]
+                      ? `「${featured.segments[0].text}」`
+                      : meetingStatus(featured, state.jobs).text)}
+                </p>
+                <div className="featured-footer">
+                  <button
+                    className="hero-action"
+                    onClick={() => open(featured)}
+                  >
+                    {t("打开会议")}
+                    <Icon name="arrow" />
+                  </button>
+                  {!!timeline.length && (
+                    <div className="featured-time">
+                      <span>
+                        {t("转录覆盖时长")}{" "}
+                        <b className="num">
+                          {formatTime(durationOf(featured))}
+                        </b>{" "}
+                        · {count("segment", featured.segments.length)}
+                      </span>
+                      <div
+                        className="featured-timeline"
+                        role="img"
+                        aria-label={t("{p0} 段原文的时长分布", {
+                          p0: featured.segments.length,
+                        })}
+                      >
+                        {timeline.map((duration, index) => (
+                          <span
+                            key={index}
+                            title={formatTime(duration)}
+                            style={{ flex: Math.max(0.1, duration) }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+            <section className="library-list" aria-label={t("会议列表")}>
+              <div className="library-tools">
+                <h2>
+                  {t("会议列表")}{" "}
+                  <span className="count num">{filtered.length}</span>
+                </h2>
+                <div
+                  className="segmented"
+                  role="group"
+                  aria-label={t("会议状态筛选")}
+                >
+                  {[
+                    ["all", t("全部会议")],
+                    ["ready", t("已有转录")],
+                    ["empty", t("待处理")],
+                  ].map(([value, label]) => (
+                    <button
+                      key={value}
+                      className={filter === value ? "active" : ""}
+                      aria-pressed={filter === value}
+                      onClick={() => {
+                        setFilter(value);
+                        setLimit(50);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="log-list">
+                <div className="log-heading">
+                  <span>{t("会议名称")}</span>
+                  <span>{t("所属项目")}</span>
+                  <span>{t("处理状态")}</span>
+                  <span>{t("时长")}</span>
+                </div>
+                {filtered.slice(0, limit).map((m) => {
+                  const status = meetingStatus(m, state.jobs);
+                  return (
+                    <button
+                      className="meeting-row"
+                      key={m.id}
+                      onClick={() => open(m)}
+                    >
+                      <span className="meeting-name">
+                        <span
+                          className={`file-icon ${m.video ? "video" : m.audio ? "audio" : ""}`}
+                        >
+                          <Icon
+                            name={m.video ? "video" : m.audio ? "wave" : "note"}
+                          />
+                        </span>
+                        <span>
+                          <strong>{m.title}</strong>
+                          <small>
+                            {new Date(
+                              m.occurredAt ?? m.created,
+                            ).toLocaleDateString(uiLocale())}{" "}
+                            · {count("segment", m.segments.length)}
+                          </small>
+                        </span>
+                      </span>
+                      <span className="meeting-project">
+                        {state.projects.find((p) => p.id === m.projectId)
+                          ?.name ?? t("未归入项目")}
+                      </span>
+                      <span className={`status ${status.tone}`}>
+                        {status.text}
+                      </span>
+                      <span className="num meeting-duration">
+                        {durationOf(m)
+                          ? formatTime(durationOf(m))
+                          : m.video?.duration
+                            ? formatTime(m.video.duration)
+                            : "—"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              {!filtered.length && (
+                <div className="empty-state">
+                  <h3>{t("没有匹配的会议")}</h3>
+                  <p>{t("试试其他名称或处理状态。")}</p>
+                  <button
+                    onClick={() => {
+                      setQuery("");
+                      setFilter("all");
+                    }}
+                  >
+                    {t("清除筛选")}
+                  </button>
+                </div>
+              )}
+              {filtered.length > limit && (
+                <button onClick={() => setLimit((n) => n + 50)}>
+                  {t("加载更多会议")}
+                </button>
+              )}
+              <footer className="library-footer">
+                <span>{count("meeting", filtered.length)}</span>
+                <span>
+                  {t("本地会议库 ·")} {count("project", state.projects.length)}
+                </span>
+              </footer>
+            </section>
+          </>
+        )}
       </div>
     </>
   );

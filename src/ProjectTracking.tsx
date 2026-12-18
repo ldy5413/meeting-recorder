@@ -1,7 +1,7 @@
 import { count, uiLocale, t } from "./i18n";
 import { useState, type ReactNode } from "react";
 import type { Evidence, State, VisualFrame } from "../shared/types";
-import { PageHeading } from "./AppShell";
+import { Icon, PageHeading } from "./AppShell";
 import { pendingProposals } from "./meeting-model";
 
 export interface ProposalSelection {
@@ -62,14 +62,20 @@ export function ProjectTracking({
             <p className="meta">{count("meeting", meetings.length)}</p>
           </div>
           <div className="project-stat">
-            <span className="meta">{t("待确认建议")}</span>
+            <span className="meta">
+              <Icon name="clock" />
+              {t("待确认建议")}
+            </span>
             <div className="stat-value">
               {String(pending.length).padStart(2, "0")}
               <span>{t("条")}</span>
             </div>
           </div>
           <div className="project-stat">
-            <span className="meta">{t("正式项目记录")}</span>
+            <span className="meta">
+              <Icon name="check" />
+              {t("正式项目记录")}
+            </span>
             <div className="stat-value">
               {String(records.length).padStart(2, "0")}
               <span>{t("条")}</span>

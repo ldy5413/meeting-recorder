@@ -381,6 +381,250 @@ test("semantic and whole-meeting coverage failures trigger regeneration and are 
   }
 });
 
+test("a dated action cannot set a deadline for unrelated tasks in the overview or body", () => {
+  const { store, meeting, analysis } = fixture();
+  try {
+    analysis.claims.push(
+      { ...analysis.claims[0], text: "答复是否可行", due: "明晚" },
+      { ...analysis.claims[0], text: "再次沟通", due: "明天" },
+    );
+    const items = analysis.claims.map((c, i) => ({
+      text: c.text,
+      sourceIndices: [i],
+    }));
+    const merged = { text: "明晚答复接口验证是否可行", sourceIndices: [0, 1] };
+    const check = (overview: typeof items, body: typeof items) =>
+      organizeMinutes(
+        { overview, sections: [{ title: "待办", items: body, children: [] }] },
+        analysis,
+        meeting,
+        "project-progress",
+        language,
+      );
+    assert.throws(() => check([merged], items), /期限不同/);
+    assert.throws(() => check([point], [merged, items[2]]), /期限不同/);
+    const pair = { text: "再沟通并答复", sourceIndices: [1, 2] };
+    assert.throws(() => check([point], [items[0], pair]), /期限不同/);
+    assert.doesNotThrow(() => check([point], items));
+    analysis.claims[2].due = "明晚";
+    assert.doesNotThrow(() => check([point], [items[0], pair]));
+  } finally {
+    store.close();
+  }
+});
+
+test("an unsupported overview is rebuilt from independent body points and rechecked with full coverage", async () => {
+  const { store, meeting, analysis, service } = fixture();
+  analysis.claims.push(
+    { ...analysis.claims[0], kind: "topic", text: "讨论接口兼容性。" },
+    { ...analysis.claims[0], kind: "decision", text: "确定保留旧接口。" },
+  );
+  store.put("meetings", meeting);
+  const approved = analysis.claims.map((claim, i) => ({
+    text: claim.text,
+    sourceIndices: [i],
+  }));
+  const sections = [{ title: "内容", items: approved, children: [] }];
+  const calls: string[] = [];
+  let first = true;
+  service.chat = async (_system, data: any) => {
+    calls.push(data.minutesTask);
+    if (data.minutesTask === "agenda") return minutesFixture(data)!;
+    let value;
+    if (data.minutesTask === "compose")
+      value = {
+        overview: [{ text: "下周完成全部改造。", sourceIndices: [0, 1, 2] }],
+        sections,
+      };
+    else if (data.minutesTask === "support") {
+      if (!first) {
+        assert.deepEqual(
+          data.proposed.map((p: any) => p.text),
+          approved.slice(1).map((p) => p.text),
+        );
+        assert.deepEqual(
+          data.proposed.map((p: any) => p.facts.map((f: any) => f.index)),
+          [[1], [2]],
+        );
+        for (const p of data.proposed) {
+          assert.deepEqual(p.headings, []);
+          assert.equal(p.facts[0].evidence[0].quote, meeting.segments[0].text);
+        }
+      }
+      value = {
+        reviews: data.proposed.map((p: any) => ({
+          index: p.index,
+          supported: !first || p.index !== 0,
+          reason: "scope",
+        })),
+      };
+      first = false;
+    } else {
+      assert.deepEqual(data.minutes.sections, sections);
+      assert.equal(data.facts.length, 3);
+      value = { missing: [] };
+    }
+    return { value, raw: JSON.stringify(value) };
+  };
+  try {
+    const job = service.start(meeting.id, "synthesize");
+    await idle(service);
+    assert.equal(store.get<Job>("jobs", job.id).status, "complete");
+    assert.deepEqual(calls, [
+      "agenda",
+      "compose",
+      "support",
+      "coverage",
+      "support",
+      "coverage",
+    ]);
+    const result = currentMinutes(store.get<Meeting>("meetings", meeting.id))!;
+    assert.deepEqual(result.content, { overview: approved.slice(1), sections });
+    assert.equal(result.auditIds.length, 6);
+  } finally {
+    store.close();
+  }
+});
+
+test("weekly overview rewriting rejects repeated wording before review and preserves the approved entries", async () => {
+  const { store, meeting, service } = fixture();
+  store.configure("meetings", meeting.id, {
+    ...contextOf(meeting.context),
+    templateId: "weekly",
+  });
+  let rewrites = 0,
+    reviews = 0;
+  const corrected = { text: "本次讨论涉及接口验证。", sourceIndices: [0] };
+  service.chat = async (_system, data: any) => {
+    if (data.minutesTask === "compose") {
+      const initial = minutesFixture(data)!;
+      const value = { ...initial.value, overview: [point] };
+      return { value, raw: JSON.stringify(value) };
+    }
+    if (data.minutesTask === "overview") {
+      rewrites++;
+      if (rewrites === 2) assert.match(data.validationError, /总览重复/);
+      const value = {
+        overview: [
+          rewrites === 1
+            ? { ...point, text: "讨论了 接口验证，后续需要开展验证。" }
+            : corrected,
+        ],
+      };
+      return { value, raw: JSON.stringify(value) };
+    }
+    if (data.minutesTask === "support") {
+      reviews++;
+      const value = {
+        reviews: data.proposed.map((p: any) => ({
+          index: p.index,
+          supported: p.text !== point.text,
+          reason: "scope",
+        })),
+      };
+      return { value, raw: JSON.stringify(value) };
+    }
+    return minutesFixture(data)!;
+  };
+  try {
+    const job = service.start(meeting.id, "synthesize");
+    await idle(service);
+    assert.equal(store.get<Job>("jobs", job.id).status, "complete");
+    assert.equal(rewrites, 2);
+    assert.equal(reviews, 2);
+    const result = currentMinutes(store.get<Meeting>("meetings", meeting.id))!;
+    assert.deepEqual(result.content.overview, [corrected]);
+    assert.equal(result.content.sections[0].title, "speaker-1");
+    assert.equal(
+      result.content.sections[0].children[0].items[0].text,
+      "验证接口",
+    );
+  } finally {
+    store.close();
+  }
+});
+
+test("repeated overview rejections never save the approved body as complete minutes", async () => {
+  const { store, meeting, service } = fixture();
+  let edits = 0;
+  service.chat = async (_system, data: any) => {
+    let value;
+    if (data.minutesTask === "overview") {
+      assert.equal(data.sources[0].evidence[0].quote, meeting.segments[0].text);
+      value = { overview: [{ ...point, text: "revision " + ++edits }] };
+    } else if (data.minutesTask === "support") {
+      value = {
+        reviews: data.proposed.map((p: any) => ({
+          index: p.index,
+          supported: p.index !== 0,
+          reason: "scope",
+        })),
+      };
+    } else return minutesFixture(data)!;
+    return { value, raw: JSON.stringify(value) };
+  };
+  try {
+    const job = service.start(meeting.id, "synthesize");
+    await idle(service);
+    const failed = store.get<Job>("jobs", job.id);
+    assert.equal(edits, 2);
+    assert.equal(failed.status, "failed");
+    assert.match(failed.error!, /详细分析已保留/);
+    assert.deepEqual(store.get("meetings", meeting.id), meeting);
+  } finally {
+    store.close();
+  }
+});
+
+test("missing coverage after overview repair requires a full draft and body review", async () => {
+  const { store, meeting, service } = fixture();
+  let compositions = 0,
+    coverage = 0;
+  const reviewSizes: number[] = [];
+  service.chat = async (_system, data: any) => {
+    let value;
+    if (data.minutesTask === "compose") {
+      compositions++;
+      if (compositions === 2)
+        assert.equal(data.feedback.missingFacts[0].index, 0);
+      value = {
+        ...draft(),
+        overview: [{ ...point, text: "draft " + compositions }],
+      };
+    } else if (data.minutesTask === "overview")
+      value = { overview: [{ ...point, text: "revision" }] };
+    else if (data.minutesTask === "support") {
+      reviewSizes.push(data.proposed.length);
+      value = {
+        reviews: data.proposed.map((p: any) => ({
+          index: p.index,
+          supported: p.text !== "draft 1",
+          reason: "scope",
+        })),
+      };
+    } else if (data.minutesTask === "coverage") {
+      coverage++;
+      value = {
+        missing:
+          coverage === 2
+            ? [{ sourceIndex: 0, reason: "missing qualification" }]
+            : [],
+      };
+    } else return minutesFixture(data)!;
+    return { value, raw: JSON.stringify(value) };
+  };
+  try {
+    const job = service.start(meeting.id, "synthesize");
+    await idle(service);
+    assert.equal(store.get<Job>("jobs", job.id).status, "complete");
+    assert.deepEqual(reviewSizes, [2, 1, 2]);
+    assert.equal(compositions, 2);
+    assert.equal(coverage, 3);
+  } finally {
+    store.close();
+  }
+});
+
 test("minutes export, source links and backup retain selected history without changing subtitles", async () => {
   const { root, store, meeting, analysis, service } = fixture();
   service.chat = async (_system, data: any) => {

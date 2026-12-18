@@ -1142,12 +1142,16 @@ app.whenReady().then(async () => {
     });
     app.once("before-quit", () => bridge.close());
   }
+  const icon = join(__dirname, "../dist/app-icon.png");
+  if (process.platform === "darwin" && !app.isPackaged) app.dock?.setIcon(icon);
   win = new BrowserWindow({
+    icon,
     width: 1440,
     height: 960,
     minWidth: 1060,
     minHeight: 720,
-    backgroundColor: "#f6f7fb",
+    backgroundColor: "#f6f7fc",
+    show: false,
     title: uiText("会议手记"),
     webPreferences: {
       preload: join(__dirname, "preload.cjs"),
@@ -1156,6 +1160,7 @@ app.whenReady().then(async () => {
       sandbox: true,
     },
   });
+  win.once("ready-to-show", () => win.show());
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("render-process-gone", () => closeRecordingGuard());
   win.webContents.on("will-navigate", (e) => e.preventDefault());

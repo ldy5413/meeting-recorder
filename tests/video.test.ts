@@ -139,18 +139,19 @@ test("visual evidence cannot masquerade as speech or establish a decision, deadl
   }
 });
 
-test("time alignment includes speech before the first image, page boundaries and the end", () => {
-  const frames = [20, 50, 80].map((start) => ({
+test("time alignment uses each screenshot instant, retaining speech between distant captures as audio only", () => {
+  const times = [20, 110, 130];
+  const frames = times.map((start, i) => ({
     id: randomUUID(),
     file: `${randomUUID()}.jpg`,
     start,
-    end: start + 30,
+    end: times[i + 1] ?? 220,
     title: "",
     text: "slide",
     uncertain: "",
     excluded: false,
   }));
-  const segments = [0, 75, 115].map((start) => ({
+  const segments = [0, 35, 60, 110, 120, 170].map((start) => ({
     id: randomUUID(),
     start,
     end: start + 5,
@@ -158,10 +159,17 @@ test("time alignment includes speech before the first image, page boundaries and
     speaker: "s",
   }));
   const groups = visualGroups(segments, frames, 4000);
-  assert.ok(groups[0].segments.some((s) => s.start === 0));
-  assert.ok(groups.every((g) => g.segments.some((s) => s.start === 75)));
-  assert.ok(groups[1].segments.some((s) => s.start === 115));
-  assert.equal(groups[1].frames.length, 1);
+  assert.deepEqual(
+    groups.map((g) => ({
+      frames: g.frames.map((f) => f.start),
+      speech: g.segments.map((s) => s.start),
+    })),
+    [
+      { frames: [20, 110], speech: [0, 35, 110, 120] },
+      { frames: [], speech: [60, 170] },
+      { frames: [130], speech: [110, 120] },
+    ],
+  );
   assert.throws(() => visualGroups(segments, frames, 10));
 });
 
@@ -202,11 +210,15 @@ test("participant-only frames are classified and excluded without changing the t
     }),
     () => "",
   );
-  services.chat = async (_system, data) =>
-    languageFixture(data) ?? {
-      value: { contentType: "participants" },
-      raw: '{"contentType":"participants"}',
-    };
+  services.chat = async (_system, data) => {
+    const language = languageFixture(data);
+    if (language) return language;
+    const value =
+      data && typeof data === "object" && "frameId" in data
+        ? { contentType: "participants" }
+        : { claims: [] };
+    return { value, raw: JSON.stringify(value) };
+  };
   try {
     const job = services.start(meeting.id, "visuals");
     while (services.controllers.size)
@@ -219,12 +231,24 @@ test("participant-only frames are classified and excluded without changing the t
     const analysis = services.start(meeting.id, "analyze", true);
     while (services.controllers.size)
       await new Promise((r) => setTimeout(r, 5));
-    assert.match(store.get<Job>("jobs", analysis.id).error!, /没有可用于分析/);
-    services.retry(analysis.id);
+    assert.equal(store.get<Job>("jobs", analysis.id).status, "complete");
+    const latest = store.get<Meeting>("meetings", meeting.id);
+    assert.deepEqual(latest.analyses[0].visual?.frames, []);
+    assert.equal(latest.analyses[0].visual?.topicFiltered, true);
+    assert.deepEqual(latest.segments, meeting.segments);
+    // Without a transcript or usable images there is no source for a report.
+    latest.video!.hasAudio = false;
+    latest.segments = [];
+    latest.context!.reportLanguage = "zh-CN";
+    store.put("meetings", latest);
+    const silent = services.start(meeting.id, "analyze", true);
     while (services.controllers.size)
       await new Promise((r) => setTimeout(r, 5));
-    assert.match(store.get<Job>("jobs", analysis.id).error!, /没有可用于分析/);
-    assert.equal(store.get<Meeting>("meetings", meeting.id).analyses.length, 0);
+    assert.match(
+      store.get<Job>("jobs", silent.id).error!,
+      /没有可分析的画面或转录/,
+    );
+    assert.equal(store.get<Meeting>("meetings", meeting.id).analyses.length, 1);
   } finally {
     store.close();
   }
@@ -259,6 +283,8 @@ test("original-image review rejects false visual facts, retries failed work and 
           index,
           supported: index === 0,
           novel: true,
+          meetingRelated: true,
+          topicSegmentId: f.segment.id,
           reason: "对照发言与原图",
         })),
       };
@@ -282,7 +308,10 @@ test("original-image review rejects false visual facts, retries failed work and 
           {
             ...claim(f.frame),
             text: "日期已确定",
-            evidence: claim(f.frame).evidence,
+            evidence: [
+              ...claim(f.frame).evidence,
+              { segmentId: f.segment.id, quote: f.segment.text },
+            ],
           },
         ],
       };

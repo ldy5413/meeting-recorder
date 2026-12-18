@@ -1,6 +1,6 @@
 {
   "name": "meeting-recorder",
-  "version": "0.2.7",
+  "version": "0.2.9",
   "private": true,
   "type": "module",
   "description": "Local-first meeting recorder and evidence-linked analysis",
@@ -55,6 +55,7 @@
       "package.json"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "extraResources": [
         {
           "from": ".local/bundled/local-asr",
@@ -82,10 +83,13 @@
       ]
     },
     "nsis": {
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
     },
     "mac": {
+      "icon": "build/icon.icns",
       "target": [
         {
           "target": "dmg",

@@ -149,7 +149,9 @@ test("library filters, historical evidence and long transcript edits remain isol
     await expect(
       page.getByText("没有匹配的会议", { exact: true }),
     ).toBeVisible();
+    await expect(page.locator(".featured-meeting")).toHaveCount(0);
     await page.getByRole("button", { name: "清除筛选" }).click();
+    await expect(page.locator(".featured-meeting")).toBeVisible();
     await sidebar(page)
       .getByRole("button", { name: "未归入项目", exact: true })
       .click();
