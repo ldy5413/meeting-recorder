@@ -49,6 +49,7 @@ import { Store } from "./store";
 import { mediaLocation } from "./media-location";
 import { Recording, recoverRecording } from "./audio";
 import { Services, endpoint } from "./services";
+import { suggestTitles } from "./meeting-titles";
 import { LocalAsr } from "./local-asr";
 import { AsrModels } from "./asr-models";
 import asrCatalog from "../shared/asr-models.json";
@@ -554,6 +555,10 @@ app.whenReady().then(async () => {
             break;
           case "meeting.restore":
             value = store.restoreMeeting(r.id);
+            break;
+          case "meeting.suggestTitles":
+            noActiveMeetingJob(r.id);
+            value = await suggestTitles(services, r);
             break;
           case "meeting.update": {
             noActiveMeetingJob(r.id);

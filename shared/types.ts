@@ -302,6 +302,16 @@ export interface Answer {
   evidence: Evidence[];
   coverage: string;
 }
+export const TitleSuggestionsSchema = z
+  .array(
+    z
+      .string()
+      .trim()
+      .min(1)
+      .max(120)
+      .regex(/^[^\r\n]+$/),
+  )
+  .length(3);
 export const RequestSchema = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("asr.models.download"),
@@ -349,6 +359,13 @@ export const RequestSchema = z.discriminatedUnion("op", [
     title: z.string().trim().min(1).max(300),
     projectId: Id.nullable(),
     occurredAt: z.string().datetime({ offset: true }).optional(),
+  }),
+  z.object({
+    op: z.literal("meeting.suggestTitles"),
+    id: Id,
+    analysisId: Id,
+    minutesId: Id.optional(),
+    previous: TitleSuggestionsSchema.optional(),
   }),
   z.object({ op: z.literal("audio.import"), id: Id }),
   z.object({ op: z.literal("media.location"), id: Id }),

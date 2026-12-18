@@ -25,6 +25,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type {
   Bridge,
+  Analysis,
+  MeetingMinutes,
   State,
   Meeting,
   Request,
@@ -49,6 +51,8 @@ import { EvidencePanel, type ResolvedCitation } from "./EvidencePanel";
 import { ProjectTracking, type ProposalSelection } from "./ProjectTracking";
 import { MeetingAsk } from "./MeetingAsk";
 import { MinutesPanel } from "./MinutesPanel";
+import { TitleSuggestions } from "./TitleSuggestions";
+import { analysisIsStale } from "../shared/minutes";
 import { meetingStatus } from "./meeting-model";
 import { readPreferences, savePreferences } from "./reading-preferences";
 import "./design-system.css";
@@ -310,6 +314,18 @@ function App() {
     };
   }, [modal]);
   const meeting = state?.meetings.find((m) => m.id === selected) ?? null;
+  const [analysisId, setAnalysisId] = useState("");
+  const [minutesId, setMinutesId] = useState("");
+  const analysis =
+    meeting?.analyses.find((a) => a.id === analysisId) ??
+    meeting?.analyses.at(-1);
+  const minutes =
+    analysis?.minutes?.find((m) => m.id === minutesId) ??
+    analysis?.minutes?.at(-1);
+  function chooseAnalysis(id: string) {
+    setAnalysisId(id);
+    setMinutesId("");
+  }
   const isVideo =
     !!meeting?.video ||
     (meeting?.mediaType !== "audio" &&
@@ -322,6 +338,7 @@ function App() {
         j.meetingId === selected && ["running", "queued"].includes(j.status),
     );
   useEffect(() => {
+    chooseAnalysis("");
     setVideoExpanded(false);
     setCurrent(
       seekRequest && seekRequest.meetingId === meeting?.id
@@ -780,13 +797,25 @@ function App() {
                 </div>
                 <div className="title-row">
                   <h1>{meeting.title}</h1>
-                  <button
-                    disabled={!!meeting.deletedAt}
-                    onClick={() => setModal("edit")}
-                  >
-                    <Icon name="settings" />
-                    {t("编辑信息")}
-                  </button>
+                  <div className="title-actions">
+                    <button
+                      disabled={!!meeting.deletedAt}
+                      onClick={() => setModal("edit")}
+                    >
+                      <Icon name="settings" />
+                      {t("编辑信息")}
+                    </button>
+                    <button
+                      disabled={meetingBusy || !analysis}
+                      title={!analysis ? t("请先生成会议分析") : undefined}
+                      onClick={() => {
+                        setError("");
+                        setModal("titles");
+                      }}
+                    >
+                      {t("✧ 生成标题")}
+                    </button>
+                  </div>
                 </div>
                 <div className="metadata">
                   {new Date(
@@ -1098,6 +1127,10 @@ function App() {
                   )}
                   {tab === "analysis" && (
                     <AnalysisPanel
+                      analysis={analysis}
+                      chooseAnalysis={chooseAnalysis}
+                      minutes={minutes}
+                      chooseMinutes={setMinutesId}
                       jobs={state.jobs}
                       templates={state.templates}
                       key={meeting.id}
@@ -1218,7 +1251,9 @@ function App() {
                                 ? t("删除会议")
                                 : modal === "trash"
                                   ? t("最近删除")
-                                  : t("会议信息")
+                                  : modal === "titles"
+                                    ? t("生成会议标题")
+                                    : t("会议信息")
             }
             onKeyDown={(event) => {
               if (event.key !== "Tab") return;
@@ -1397,6 +1432,34 @@ function App() {
             {modal === "files" && meeting && (
               <MediaFiles key={meeting.id} id={meeting.id} bridge={api} />
             )}
+            {modal === "titles" && meeting && analysis && (
+              <TitleSuggestions
+                key={`${meeting.id}-${analysis.id}-${minutes?.id}`}
+                current={meeting.title}
+                stale={analysisIsStale(meeting, analysis)}
+                busy={meetingBusy}
+                generate={(previous) =>
+                  api.invoke({
+                    op: "meeting.suggestTitles",
+                    id: meeting.id,
+                    analysisId: analysis.id,
+                    minutesId: minutes?.id,
+                    previous,
+                  })
+                }
+                cancel={() => setModal(null)}
+                apply={(title) => {
+                  void run({
+                    op: "meeting.update",
+                    id: meeting.id,
+                    title,
+                    projectId: meeting.projectId,
+                  })
+                    .then(() => setModal(null))
+                    .catch(() => {});
+                }}
+              />
+            )}
             {(modal === "create" || modal === "edit") && (
               <MeetingForm
                 state={state}
@@ -1509,6 +1572,7 @@ function App() {
                       kind: "analyze",
                       useVisuals: !!meeting.video && useVisuals,
                     });
+                    chooseAnalysis("");
                     setModal(null);
                     setTab("analysis");
                   }}
@@ -2056,6 +2120,10 @@ function Transcript({
   );
 }
 function AnalysisPanel({
+  analysis: a,
+  chooseAnalysis,
+  minutes,
+  chooseMinutes,
   jobs,
   templates,
   meeting,
@@ -2064,6 +2132,10 @@ function AnalysisPanel({
   clearCitation,
   run,
 }: {
+  analysis?: Analysis;
+  chooseAnalysis: (id: string) => void;
+  minutes?: MeetingMinutes;
+  chooseMinutes: (id: string) => void;
   jobs: State["jobs"];
   templates: AnalysisTemplate[];
   meeting: Meeting;
@@ -2072,11 +2144,8 @@ function AnalysisPanel({
   clearCitation: () => void;
   run: (r: Request) => Promise<any>;
 }) {
-  const [chosen, setChosen] = useState(""),
-    [notes, setNotes] = useState<string | null>(null);
+  const [notes, setNotes] = useState<string | null>(null);
   const [view, setView] = useState<"minutes" | "details">("minutes");
-  const a =
-    meeting.analyses.find((a) => a.id === chosen) || meeting.analyses.at(-1);
   const previousAnalysis = useRef(a?.id);
   useEffect(() => {
     setNotes(null);
@@ -2200,7 +2269,7 @@ function AnalysisPanel({
           aria-label={t("分析版本")}
           value={a.id}
           onChange={(e) => {
-            setChosen(e.target.value);
+            chooseAnalysis(e.target.value);
             setNotes(null);
           }}
         >
@@ -2230,7 +2299,7 @@ function AnalysisPanel({
                 kind: "analyze",
                 useVisuals: true,
               })
-                .then(() => setChosen(""))
+                .then(() => chooseAnalysis(""))
                 .catch(() => {})
             }
           >
@@ -2280,6 +2349,8 @@ function AnalysisPanel({
           key={a.id}
           meeting={meeting}
           analysis={a}
+          minutes={minutes}
+          chooseMinutes={chooseMinutes}
           templates={templates}
           jobs={jobs}
           renderClaim={renderClaim}
@@ -2622,7 +2693,10 @@ function SettingsPanel({
                   )
                 : t(
                     "本地转写不发送音频。分析与问答会向配置的分析服务发送相关转录、背景、关键词和项目记录。",
-                  )}
+                  )}{" "}
+              {t(
+                "生成标题会向分析服务发送所选纪要或详细分析的要点。换一批时还会发送上一批候选标题。",
+              )}
             </div>
             <label className="checkbox">
               <input

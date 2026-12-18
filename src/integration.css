@@ -370,7 +370,7 @@ summary:focus-visible,
   margin: 0 0 8px;
   font-size: 29px;
 }
-.title-row > button,
+.title-actions button,
 .delete-action {
   display: inline-flex;
   align-items: center;
@@ -381,9 +381,34 @@ summary:focus-visible,
   width: 16px;
   height: 16px;
 }
-.title-row > button {
+.title-actions {
+  display: flex;
   flex-shrink: 0;
+  gap: 8px;
+}
+.title-actions button {
   font-size: 12px;
+}
+.title-suggestions {
+  overflow-wrap: anywhere;
+}
+.title-suggestions .checkbox {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 8px;
+  padding: 0 12px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.title-suggestions .checkbox:has(:checked) {
+  border-color: var(--accent);
+  background: color-mix(in oklch, var(--accent) 6%, var(--surface));
+}
+.title-suggestions .dialog-actions {
+  flex-wrap: wrap;
+}
+.title-suggestions .dialog-actions button:first-child {
+  margin-right: auto;
 }
 .metadata {
   display: flex;

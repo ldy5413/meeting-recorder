@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type {
+  MeetingMinutes,
   Analysis,
   AnalysisTemplate,
   Job,
@@ -16,6 +17,8 @@ import "./minutes.css";
 export function MinutesPanel({
   meeting,
   analysis,
+  minutes,
+  chooseMinutes,
   templates,
   jobs,
   renderClaim,
@@ -23,12 +26,13 @@ export function MinutesPanel({
 }: {
   meeting: Meeting;
   analysis: Analysis;
+  minutes?: MeetingMinutes;
+  chooseMinutes: (id: string) => void;
   templates: AnalysisTemplate[];
   jobs: Job[];
   renderClaim: (index: number) => ReactNode;
   run: (request: Request) => Promise<unknown>;
 }) {
-  const [chosen, setChosen] = useState("");
   const [templateId, setTemplate] = useState(
     meeting.context?.templateId ??
       analysis.snapshot?.template.id ??
@@ -42,8 +46,6 @@ export function MinutesPanel({
   );
   const [saving, setSaving] = useState(false);
   const [scope, setScope] = useState<"minutes" | "full">("minutes");
-  const minutes =
-    analysis.minutes?.find((m) => m.id === chosen) ?? analysis.minutes?.at(-1);
   const busy =
     saving ||
     !!meeting.deletedAt ||
@@ -52,9 +54,6 @@ export function MinutesPanel({
         j.meetingId === meeting.id && ["queued", "running"].includes(j.status),
     );
   const stale = analysisIsStale(meeting, analysis);
-  useEffect(() => {
-    setChosen("");
-  }, [analysis.id]);
   const evidence = (indices: number[]) => (
     <details className="minutes-evidence">
       <summary>
@@ -105,7 +104,7 @@ export function MinutesPanel({
               <select
                 aria-label={t("纪要版本")}
                 value={minutes.id}
-                onChange={(e) => setChosen(e.target.value)}
+                onChange={(e) => chooseMinutes(e.target.value)}
               >
                 {analysis.minutes!.map((m, i) => (
                   <option key={m.id} value={m.id}>
@@ -176,7 +175,7 @@ export function MinutesPanel({
                 kind: "synthesize",
                 sourceAnalysisId: analysis.id,
               });
-              setChosen("");
+              chooseMinutes("");
             } catch {
               /* The shared request handler displays errors. */
             } finally {
