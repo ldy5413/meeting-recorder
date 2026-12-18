@@ -17,14 +17,15 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from service.lightweight_models import LICENSE_URLS, digest  # noqa: E402
 
+FFMPEG_ARCHIVE = "ffmpeg-8.1.2-essentials_build.zip"
 FFMPEG_URL = (
-    "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-8.1.2-essentials_build.zip"
+    f"https://github.com/GyanD/codexffmpeg/releases/download/8.1.2/{FFMPEG_ARCHIVE}"
 )
 FFMPEG_SHA = "db580001caa24ac104c8cb856cd113a87b0a443f7bdf47d8c12b1d740584a2ec"
 
 
-def download(url, path):
-    if path.is_file():
+def download(url, path, sha256=None):
+    if path.is_file() and (not sha256 or digest(path) == sha256):
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".partial")
@@ -34,15 +35,28 @@ def download(url, path):
         temporary.open("wb") as dest,
     ):
         shutil.copyfileobj(source, dest, 1024 * 1024)
+    if sha256 and digest(temporary) != sha256:
+        temporary.unlink()
+        raise ValueError(f"Archive fingerprint mismatch: {path.name}")
     temporary.replace(path)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--skip-worker", action="store_true")
+    parser.add_argument(
+        "--cache-ffmpeg",
+        action="store_true",
+        help="Only fetch and verify the pinned FFmpeg archive",
+    )
     args = parser.parse_args()
     if sys.platform != "win32":
         raise RuntimeError("Build the Windows worker on Windows")
+    cache = ROOT / ".local/local-asr-build"
+    archive = cache / FFMPEG_ARCHIVE
+    download(FFMPEG_URL, archive, FFMPEG_SHA)
+    if args.cache_ffmpeg:
+        return
     bundle = ROOT / ".local/bundled"
     resources, media = bundle / "local-asr", bundle / "media"
     licenses = resources / "licenses"
@@ -70,11 +84,6 @@ def main():
         "https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models\n",
         "utf-8",
     )
-    cache = ROOT / ".local/local-asr-build"
-    archive = cache / "ffmpeg-8.1.2-essentials_build.zip"
-    download(FFMPEG_URL, archive)
-    if digest(archive) != FFMPEG_SHA:
-        raise ValueError("FFmpeg archive fingerprint mismatch")
     with zipfile.ZipFile(archive) as source:
         for binary in ("ffmpeg.exe", "ffprobe.exe"):
             name = next(n for n in source.namelist() if n.endswith("/bin/" + binary))

@@ -77,6 +77,9 @@ windows_release:
         if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the release tag.' }
         $tagSha = git rev-parse "${releaseTag}^{commit}"
         if ($tagSha -ne $env:REBUILD_RELEASE_SHA) { throw 'Release tag does not match the verified commit.' }
+        # Old tags reference an expired download URL. The tagged build checks the cached archive against its own SHA-256.
+        py -3.12 -X utf8 scripts/build-local-asr.py --cache-ffmpeg
+        if ($LASTEXITCODE -ne 0) { throw 'Could not verify the FFmpeg cache.' }
         git checkout --detach $tagSha
         if ($LASTEXITCODE -ne 0) { throw 'Could not check out the unchanged release source.' }
         Write-Host "Rebuilding immutable tag $releaseTag from $tagSha"
