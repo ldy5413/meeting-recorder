@@ -157,7 +157,7 @@ async function fixture(t: TestContext, pictures: string[]) {
     await new Promise((resolve) => setTimeout(resolve, 10));
     state.active--;
     if (state.mode === "offline" && images.includes("E"))
-      return res.writeHead(503).end();
+      return res.writeHead(503, { "Retry-After": "180" }).end();
     if (state.mode === "single" && images.length > 1)
       return res.writeHead(400).end("Only one image is supported");
     const frames = images
@@ -224,7 +224,8 @@ async function fixture(t: TestContext, pictures: string[]) {
         });
     }
     if (state.mode === "incomplete") {
-      if (images.length === 1) return res.writeHead(503).end();
+      if (images.length === 1)
+        return res.writeHead(503, { "Retry-After": "180" }).end();
       Object.assign(frames[1], { parameters: null });
     }
     if (state.mode === "noSwitch" && body.chat_template_kwargs)
@@ -233,7 +234,8 @@ async function fixture(t: TestContext, pictures: string[]) {
     if (input.proposedClaims && state.mode === "review") {
       if (images.length > 1 && images.includes("E"))
         return res.writeHead(400).end("Only one image is supported");
-      if (images[0] === "F") return res.writeHead(503).end();
+      if (images[0] === "F")
+        return res.writeHead(503, { "Retry-After": "180" }).end();
     }
     let value: unknown =
       images.length > 1 ? { frames } : observation(images[0]);

@@ -272,6 +272,7 @@ export class Store {
     const checkpoint = analysisJob && {
       ...analysisJob,
       version: m.version,
+      remoteId: null,
       transcription: undefined,
     };
     this.transaction(() => {
@@ -296,6 +297,7 @@ export class Store {
     return m;
   }
   recover() {
+    const interrupted: Job[] = [];
     for (const m of this.all<Meeting>("meetings"))
       if (m.status === "recording") {
         m.status = "interrupted";
@@ -306,7 +308,9 @@ export class Store {
         j.status = "failed";
         j.error = "程序中断；可以从已完成步骤重试";
         this.put("jobs", j);
+        interrupted.push(j);
       }
+    return interrupted;
   }
   accept(id: string, analysisId: string, index: number) {
     this.activeMeeting(id);

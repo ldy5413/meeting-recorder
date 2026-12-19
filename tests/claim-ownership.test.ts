@@ -139,7 +139,7 @@ test("quote retry can finish with an anonymous owner, semantic review still reje
     else if (input.claims) {
       if (failOrganization) {
         failOrganization = false;
-        response.statusCode = 503;
+        response.writeHead(503, { "Retry-After": "180" });
         response.end("Temporary fixture outage");
         return;
       }

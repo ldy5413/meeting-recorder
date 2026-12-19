@@ -175,6 +175,10 @@ test("dense visual speech catalogs fit the HTTP budget and retry preserves revie
         }
         if (data.segments.length === 3) {
           denseGenerations++;
+          if (denseGenerations === 3) {
+            assert.match(data.repairErrors.join(" "), /画面证据编号不存在/);
+            assert.equal(data.invalidOutput, undefined);
+          }
           assert.deepEqual(
             data.segments.map((s: Segment) => s.id),
             ["S1", "S2", "S3"],
@@ -267,8 +271,8 @@ test("dense visual speech catalogs fit the HTTP budget and retry preserves revie
     assert.match(failed.error!, /画面证据编号不存在/);
     assert.equal(
       denseGenerations,
-      2,
-      "both attempts must reach the HTTP server",
+      3,
+      "generation, correction and independent repair must fit the HTTP budget",
     );
     assert.equal(failed.checkpoint!.length, 4);
     const completed = [...failed.checkpoint!];
@@ -281,7 +285,7 @@ test("dense visual speech catalogs fit the HTTP budget and retry preserves revie
     assert.deepEqual(done.checkpoint!.slice(0, 4), completed);
     assert.equal(done.checkpoint!.length, 6);
     assert.equal(speechGenerations, 4);
-    assert.equal(denseGenerations, 3);
+    assert.equal(denseGenerations, 4);
     assert.equal(smallGenerations, 1);
     assert.equal(imageReviews, 1);
     const mixed = JSON.parse(done.checkpoint![5]);

@@ -1,9 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Services } from "./services";
-import { batches, ModelOutputError } from "./services";
+import {
+  batches,
+  ContextBudgetError,
+  isModelValidationError,
+  ModelOutputError,
+} from "./services";
 import {
   MinutesPointSchema,
+  MinutesContentSchema,
   type Analysis,
   type Job,
   type Meeting,
@@ -21,6 +27,12 @@ import {
   reportLabels,
   type ResolvedLanguage,
 } from "../shared/language";
+
+function decisionSourceIndices(analysis: Analysis) {
+  return analysis.claims.flatMap((c, i) =>
+    c.kind === "decision" && c.evidence.some((e) => e.segmentId) ? [i] : [],
+  );
+}
 
 export function organizeMinutes(
   value: unknown,
@@ -103,7 +115,17 @@ export function organizeMinutes(
       people.set(title, parent);
     }
     content = { overview: parsed.overview, sections: [...people.values()] };
-  } else content = validateMinutes(value, analysis.claims.length);
+  } else {
+    content = MinutesContentSchema.parse(value);
+    const populated = (section: MinutesSection): boolean => {
+      section.children = section.children.filter(populated);
+      return !!(section.items.length || section.children.length);
+    };
+    content.sections = content.sections.filter(populated);
+  }
+  // Only normalize model drafts. Stored minutes and imports remain strict.
+  for (const { point } of minutesPoints(content))
+    point.sourceIndices = [...new Set(point.sourceIndices)];
   validateMinutes(content, analysis.claims.length);
   const points = minutesPoints(content);
   const body = points.slice(content.overview.length);
@@ -115,7 +137,8 @@ export function organizeMinutes(
     throw new Error(
       `纪要正文遗漏明确待办或决策的依据编号：${JSON.stringify(missing)}。可合并表达，但须保留对应依据。`,
     );
-  for (const { point, headings } of points) {
+  const decisions = decisionSourceIndices(analysis);
+  for (const { point, headings, itemIndex } of points) {
     const claims = point.sourceIndices.map((i) => analysis.claims[i]);
     // A deadline belongs to its own action. An undated action must not
     // acquire a date from a different action in the same summary point.
@@ -138,12 +161,12 @@ export function organizeMinutes(
     );
     if (
       decisionHeading &&
-      !claims.some(
-        (c) => c.kind === "decision" && c.evidence.some((e) => e.segmentId),
-      )
+      !point.sourceIndices.some((i) => decisions.includes(i))
     )
       throw new Error(
-        "决策章节的每条纪要须引用已审核的语音决策，展示资料和讨论建议不能升级为决策",
+        `「${headings.join(" / ")}」第${itemIndex + 1}条未引用已审核的语音决策。当前引用 ${JSON.stringify(point.sourceIndices)}，类型 ${claims.map((c) => c.kind).join("、")}。可用语音决策编号 ${JSON.stringify(decisions)}。` +
+          (decisions.length ? "" : "请省略决策章节。") +
+          "请把展示资料、讨论或建议按原意移到其他章节，不得将其写成决策或添加无关引用。",
       );
     if (
       claims.some((c) => c.kind === "todo" && !c.owner) &&
@@ -268,7 +291,7 @@ export async function synthesizeMinutes(
         }),
       )
       .digest("hex")}`;
-    if (stage === "compose" || stage === "overview" || stage === "supplement")
+    if (["compose", "overview", "supplement", "revise"].includes(stage))
       draftCacheKeys.add(key);
     const cached = service.store.db
       .prepare("SELECT value FROM meta WHERE key=?")
@@ -306,6 +329,7 @@ export async function synthesizeMinutes(
   };
   // Only independent batches can shrink. Composition and overview repair
   // must continue to see the whole meeting.
+  let remainingSplits = 16;
   async function runBatches<T>(
     groups: T[][],
     work: (group: T[], i: number) => Promise<void>,
@@ -318,11 +342,12 @@ export async function synthesizeMinutes(
         i++;
       } catch (error) {
         signal.throwIfAborted();
-        if (
-          !(error instanceof ModelOutputError && error.outputLimit) ||
-          group.length < 2
-        )
-          throw error;
+        const canSplit =
+          isModelValidationError(error) ||
+          error instanceof ModelOutputError ||
+          error instanceof ContextBudgetError;
+        if (!canSplit || group.length < 2 || !remainingSplits) throw error;
+        remainingSplits--;
         const mid = Math.ceil(group.length / 2);
         groups.splice(i, 1, group.slice(0, mid), group.slice(mid));
       }
@@ -489,9 +514,7 @@ export async function synthesizeMinutes(
           requiredSourceIndices: facts
             .filter((f) => ["todo", "decision"].includes(f.kind))
             .map((f) => f.index),
-          decisionSourceIndices: facts
-            .filter((f) => f.kind === "decision" && f.speech)
-            .map((f) => f.index),
+          decisionSourceIndices: decisionSourceIndices(analysis),
           decisionRule:
             "Every point under a decision heading MUST include a decisionSourceIndices ID. If the list is empty, omit decision headings. Never turn a plan, suggestion or document rule into a decision.",
           sourcePeople:
@@ -511,7 +534,9 @@ export async function synthesizeMinutes(
     let value = await compose();
     let overviewOnly = false;
     let addedSource: number | undefined;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    let revisedIndex: number | undefined;
+    // The fourth audit is reserved for a single text-only correction.
+    for (let attempt = 0; attempt < 4; attempt++) {
       content = checkDraft(value);
       const points = minutesPoints(content);
       const errors: (
@@ -523,7 +548,9 @@ export async function synthesizeMinutes(
       const reviewInputs = (
         overviewOnly ? points.slice(0, content.overview.length) : points
       ).flatMap(({ point, headings }, index) =>
-        addedSource !== undefined && !point.sourceIndices.includes(addedSource)
+        (revisedIndex !== undefined && index !== revisedIndex) ||
+        (addedSource !== undefined &&
+          !point.sourceIndices.includes(addedSource))
           ? []
           : [
               {
@@ -548,18 +575,39 @@ export async function synthesizeMinutes(
             }),
           ),
         });
+        const requiredIndices = proposed.map((p) => p.index);
+        const factIndices = new Set(
+          proposed.flatMap((p) => p.facts.map((f) => f.index)),
+        );
         const review = await call(
           "support",
-          `Independently audit every proposed point AND its headings against its own original facts and evidence. Earlier detailed analysis and outline may still contain mistakes. Judge only assertions actually made in the proposed text/headings; do not reject a point because unused wording in an old fact contains a mistaken name. In particular, an overview with no person attribution does not assert the names in supporting fact.text. Use original quotes and corrected sourceSpeakers, not stale names embedded in fact.text. Confirm all factual clauses, attribution, numbers, units, conditions and whether something was discussed, proposed, decided, or completed. Reject any unsupported implication introduced by compression or headings. Screen-only material cannot establish meeting commitments or owners. When a heading is an anonymous voice, it indicates source only, not ownership; the program already checked its cited voice. The overview intentionally overlaps the body: repetition alone is not a factual error. Output JSON {"reviews":[{"index":0,"supported":true,"reason":"short evidence-based reason"}]}; cover every provided index exactly once.`,
-          { context, proposed },
+          `Independently audit every proposed point AND its headings against its own original facts and evidence. Earlier detailed analysis and outline may still contain mistakes. Judge only assertions actually made in the proposed text/headings; do not reject a point because unused wording in an old fact contains a mistaken name. In particular, an overview with no person attribution does not assert the names in supporting fact.text. Use original quotes and corrected sourceSpeakers, not stale names embedded in fact.text. Confirm all factual clauses, attribution, numbers, units, conditions and whether something was discussed, proposed, decided, or completed. Reject any unsupported implication introduced by compression or headings. Screen-only material cannot establish meeting commitments or owners. When a heading is an anonymous voice, it indicates source only, not ownership; the program already checked its cited voice. The overview intentionally overlaps the body: repetition alone is not a factual error. Output JSON {"reviews":[{"index":${requiredIndices[0]},"supported":true,"reason":"short evidence-based reason"}]}. Return exactly one review per requiredIndices entry. Copy proposed.index unchanged. Never renumber or review nested facts.index separately.`,
+          { context, requiredIndices, proposed, pointCount: points.length },
           (value) => {
-            const r = schema.parse(value).reviews;
+            const { reviews } = schema.parse(value);
+            const ids = reviews.map((r) => r.index);
+            const missing = requiredIndices.filter((i) => !ids.includes(i));
+            const duplicate = [
+              ...new Set(ids.filter((i, n) => ids.indexOf(i) !== n)),
+            ];
+            const extra = reviews.filter(
+              (r) => !requiredIndices.includes(r.index),
+            );
+            // Only redundant approvals of cited facts outside the whole draft's
+            // numbering can be ignored. Never discard a negative verdict.
             if (
-              r.length !== proposed.length ||
-              new Set(r.map((x) => x.index)).size !== r.length ||
-              r.some((x) => !proposed.some((p) => p.index === x.index))
+              missing.length ||
+              duplicate.length ||
+              extra.some(
+                (r) =>
+                  !r.supported ||
+                  r.index < points.length ||
+                  !factIndices.has(r.index),
+              )
             )
-              throw new Error("纪要核对必须完整覆盖本批条目且不得重复");
+              throw new Error(
+                `纪要核对本批只允许 ${JSON.stringify(requiredIndices)}。遗漏 ${JSON.stringify(missing)}，重复 ${JSON.stringify(duplicate)}，越界 ${JSON.stringify(extra.map((r) => r.index))}。每个 proposed.index 必须原样返回一次，不要重新编号或单独核对 facts.index。`,
+              );
           },
         );
         errors.push(
@@ -617,7 +665,40 @@ export async function synthesizeMinutes(
       // a new draft instead of replaying an immutable failed semantic verdict.
       for (const key of draftCacheKeys)
         service.store.db.prepare("DELETE FROM meta WHERE key=?").run(key);
-      if (attempt === 2)
+      const issue = errors[0];
+      if (
+        attempt === 2 &&
+        errors.length === 1 &&
+        "index" in issue &&
+        issue.index >= content.overview.length &&
+        snapshot.template.id !== "weekly"
+      ) {
+        job.step = "修订未通过依据核对的纪要条目";
+        save();
+        const schema = z
+          .object({ text: MinutesPointSchema.shape.text })
+          .strict();
+        const replace = (response: unknown) => {
+          const draft = structuredClone(content);
+          minutesPoints(draft)[issue.index].point.text =
+            schema.parse(response).text;
+          return checkDraft(draft);
+        };
+        const patch = await call(
+          "revise",
+          'Rewrite only the rejected body point under its unchanged headings. Use only its cited facts and original evidence. Remove unsupported assertions, preserve supported commitments and qualifications. Return only {"text":"corrected point"}.',
+          {
+            context,
+            issue,
+            proposed: reviewInputs.find((p) => p.index === issue.index),
+          },
+          replace,
+        );
+        value = replace(patch);
+        revisedIndex = issue.index;
+        continue;
+      }
+      if (attempt >= 2)
         throw new Error(
           `全场纪要未通过依据或覆盖核对，可重试；详细分析已保留：${JSON.stringify(errors).slice(0, 1400)}`,
         );
@@ -627,7 +708,6 @@ export async function synthesizeMinutes(
       if (!overviewOnly) {
         // A single uncited omission can be appended without touching approved
         // points or their headings. Always recheck coverage of the whole draft.
-        const issue = errors[0];
         if (
           attempt === 0 &&
           errors.length === 1 &&

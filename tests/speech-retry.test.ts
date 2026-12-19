@@ -346,12 +346,15 @@ test("real HTTP speech retry preserves reviewed groups, scopes source IDs and re
       .map((row) => JSON.parse(row.value as string))
       .find(
         (audit) =>
-          audit.attempts.length === 2 &&
+          audit.attempts.length === 3 &&
           audit.attempts.every(
             (attempt: { error: string | null }) => attempt.error,
           ),
       );
-    assert.ok(rejectedAudit, "both rejected generations must remain auditable");
+    assert.ok(
+      rejectedAudit,
+      "all generations including the independent repair must remain auditable",
+    );
     assert.equal(
       JSON.parse(rejectedAudit.attempts[0].raw).claims[0].evidence[0].segmentId,
       "S1",
@@ -371,7 +374,7 @@ test("real HTTP speech retry preserves reviewed groups, scopes source IDs and re
     assert.equal(done.checkpoint![0], completed);
     assert.equal(firstGenerations, 1);
     assert.equal(firstReviews, 1);
-    assert.equal(secondGenerations, 3);
+    assert.equal(secondGenerations, 4);
     assert.equal(secondReviews, 1);
     assert.equal(store.all<Job>("jobs").length, 1);
     const checkpoint = JSON.parse(done.checkpoint![1]);

@@ -10,15 +10,126 @@ import { minutesFixture } from "../minutes-fixture";
 import { languageHttpFixture } from "../language-fixture";
 import type { Analysis, Meeting, VisualFrame } from "../../shared/types";
 
+test("end recording delivers a transcript and verified minutes without a manual retry", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "recording-minutes-"));
+  const id = randomUUID();
+  const segment = {
+    id: randomUUID(),
+    start: 0,
+    end: 1,
+    speaker: "unknown",
+    text: "讨论接口验证。",
+  };
+  let uploads = 0,
+    compositions = 0;
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const part of req) body += part;
+    if (req.url === "/jobs") {
+      uploads++;
+      return res.end(JSON.stringify({ id }));
+    }
+    if (req.url === `/jobs/${id}`)
+      return res.end(
+        JSON.stringify({ status: "complete", segments: [segment] }),
+      );
+    const data = JSON.parse(JSON.parse(body).messages[1].content);
+    if (data.minutesTask === "compose" && ++compositions === 1)
+      return res.writeHead(503).end("temporarily unavailable");
+    if (languageHttpFixture(data, res)) return;
+    let value;
+    if (data.proposedClaims)
+      value = { reviews: [{ index: 0, supported: true, reason: "直接证据" }] };
+    else if (data.sections) value = { supported: true };
+    else if (data.claims)
+      value = { sections: [{ title: "议题", claimIndices: [0] }] };
+    else
+      value = {
+        claims: [
+          {
+            kind: "topic",
+            text: segment.text,
+            owner: null,
+            due: null,
+            change: "new",
+            targetId: null,
+            evidence: [{ segmentId: "S1", sourceId: "speech:0" }],
+          },
+        ],
+      };
+    res.end(
+      JSON.stringify({
+        choices: [
+          {
+            finish_reason: "stop",
+            message: { content: JSON.stringify(value) },
+          },
+        ],
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(server.address() as any).port}`;
+  writeFileSync(
+    join(directory, "settings.json"),
+    JSON.stringify({
+      asrMode: "remote",
+      asrUrl: url,
+      baseUrl: url,
+      model: "fixture",
+      contextBudget: 32000,
+      consent: true,
+      uiLanguage: "zh-CN",
+    }),
+  );
+  const app = await electron.launch({
+    args: [
+      ".",
+      "--lang=zh-CN",
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
+    ],
+    env: { ...process.env, MEETING_DATA_DIR: directory },
+  });
+  try {
+    const page = await app.firstWindow();
+    await page
+      .getByRole("button", { name: "＋ 新建会议", exact: true })
+      .click();
+    await page
+      .getByPlaceholder("例如：产品周会 · 第 36 周")
+      .fill("纪要自动恢复测试");
+    await page.getByRole("button", { name: "创建并准备录制" }).click();
+    await page.getByLabel("同时录制系统声音").uncheck();
+    await page.getByRole("button", { name: "● 开始录音", exact: true }).click();
+    await expect(page.locator(".record-banner")).toContainText("00:01");
+    await page.getByRole("button", { name: "结束并生成纪要" }).click();
+    await expect(page.locator(".minutes-overview")).toContainText(
+      segment.text,
+      { timeout: 15000 },
+    );
+    const state = await page.evaluate(() =>
+      window.meeting.invoke({ op: "state" }),
+    );
+    expect(state.meetings[0].segments).toEqual([segment]);
+    expect(uploads).toBe(1);
+    expect(compositions).toBe(2);
+  } finally {
+    await app.close();
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
 test("minutes default view, retry, template regeneration, evidence, history and short export", async () => {
   const directory = mkdtempSync(join(tmpdir(), "minutes-ui-"));
-  let failOnce = true;
+  let failures = 3;
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const part of req) body += part;
     const data = JSON.parse(JSON.parse(body).messages[1].content);
-    if (data.minutesTask === "support" && failOnce) {
-      failOnce = false;
+    if (data.minutesTask === "support" && failures > 0) {
+      failures--;
       res.writeHead(503).end("synthetic temporary failure");
       return;
     }
@@ -107,7 +218,11 @@ test("minutes default view, retry, template regeneration, evidence, history and 
     await page
       .getByRole("button", { name: "生成全场纪要", exact: true })
       .click();
-    await expect(page.locator(".job.failed")).toContainText("503");
+    await expect(page.locator(".job.failed")).toContainText("503", {
+      timeout: 15000,
+    });
+    expect(failures).toBe(0);
+    await expect(page.locator(".basic-minutes")).toContainText("完成接口验证");
     await page
       .locator(".job.failed")
       .getByRole("button", { name: "重试" })

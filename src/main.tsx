@@ -53,7 +53,7 @@ import { MeetingAsk } from "./MeetingAsk";
 import { MinutesPanel } from "./MinutesPanel";
 import { TitleSuggestions } from "./TitleSuggestions";
 import { analysisIsStale } from "../shared/minutes";
-import { meetingStatus } from "./meeting-model";
+import { jobFailureHint, meetingStatus, visibleJobs } from "./meeting-model";
 import { readPreferences, savePreferences } from "./reading-preferences";
 import "./design-system.css";
 import "./style.css";
@@ -635,6 +635,30 @@ function App() {
                   {t("结束并本地转录")}
                 </button>
               )}
+              {recording.canGenerateMinutes && (
+                <button
+                  disabled={recordState === "saving" || recordTransition}
+                  title={
+                    state.settings.asrMode === "local"
+                      ? t("在本机转录并将文字发送至分析服务，不发送画面。")
+                      : t(
+                          "将音频发送至转录服务，将文字发送至分析服务，不发送画面。",
+                        )
+                  }
+                  onClick={() => {
+                    const active = state.meetings.find(
+                      (m) => m.id === recording.recordingId,
+                    );
+                    if (active) {
+                      openMeeting(active);
+                      setTab("analysis");
+                    }
+                    void recording.stop({ minutes: true });
+                  }}
+                >
+                  {t("结束并生成纪要")}
+                </button>
+              )}
               {recordState === "recording" &&
                 recording.view.speechUnavailable && (
                   <span role="status">
@@ -1050,52 +1074,61 @@ function App() {
                 className={`detail-body ${evidenceOpen ? "" : "evidence-closed"}`}
               >
                 <div className="workspace document">
-                  {state.jobs
-                    .filter((j) => j.meetingId === meeting.id)
-                    .slice(-3)
-                    .filter((j) => j.status !== "complete")
-                    .map((j) => (
-                      <div className={`job ${j.status}`} key={j.id}>
-                        <span>
-                          {labels[j.kind]} · {labels[j.status]} ·{" "}
-                          {(j.kind === "transcribe" ||
-                            j.kind === "speakers") && (
-                            <>
-                              {j.transcription?.mode === "local"
-                                ? t("内置本地转写")
-                                : t("外部转写服务")}{" "}
-                              ·{" "}
-                            </>
-                          )}
-                          {localizeMessage(j.step ?? "")}
-                          {j.error && (
-                            <small>{localizeMessage(j.error ?? "")}</small>
-                          )}
-                        </span>
-                        {["failed", "cancelled"].includes(j.status) && (
-                          <button
-                            disabled={
-                              busy ||
-                              state.jobs.some(
-                                (x) =>
-                                  x.meetingId === meeting.id &&
-                                  ["queued", "running"].includes(x.status),
-                              )
-                            }
-                            onClick={() => void retryJob(j.id)}
-                          >
-                            {t("重试")}
-                          </button>
+                  {visibleJobs(meeting, state.jobs).map((j) => (
+                    <div className={`job ${j.status}`} key={j.id}>
+                      <div>
+                        {labels[j.kind]} ·{" "}
+                        {j.status === "failed" ? (
+                          jobFailureHint(meeting, j)
+                        ) : (
+                          <>
+                            {labels[j.status]} ·{" "}
+                            {(j.kind === "transcribe" ||
+                              j.kind === "speakers") && (
+                              <>
+                                {j.transcription?.mode === "local"
+                                  ? t("内置本地转写")
+                                  : t("外部转写服务")}{" "}
+                                ·{" "}
+                              </>
+                            )}
+                            {localizeMessage(j.step ?? "")}
+                          </>
                         )}
-                        {["queued", "running"].includes(j.status) && (
-                          <button
-                            onClick={() => act({ op: "job.cancel", id: j.id })}
-                          >
-                            {t("取消")}
-                          </button>
+                        {j.error && j.status === "failed" && (
+                          <details>
+                            <summary>{t("技术详情")}</summary>
+                            <small>
+                              {localizeMessage(j.step)} ·{" "}
+                              {localizeMessage(j.error)}
+                            </small>
+                          </details>
                         )}
                       </div>
-                    ))}
+                      {["failed", "cancelled"].includes(j.status) && (
+                        <button
+                          disabled={
+                            busy ||
+                            state.jobs.some(
+                              (x) =>
+                                x.meetingId === meeting.id &&
+                                ["queued", "running"].includes(x.status),
+                            )
+                          }
+                          onClick={() => void retryJob(j.id)}
+                        >
+                          {t("重试")}
+                        </button>
+                      )}
+                      {["queued", "running"].includes(j.status) && (
+                        <button
+                          onClick={() => act({ op: "job.cancel", id: j.id })}
+                        >
+                          {t("取消")}
+                        </button>
+                      )}
+                    </div>
+                  ))}
                   {tab === "transcript" && (
                     <Transcript
                       key={meeting.id}

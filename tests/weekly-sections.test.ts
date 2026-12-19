@@ -220,7 +220,7 @@ test("weekly retry preserves verified batches, checks person attribution and mer
         organizations++;
         if (interruptSecond && chapterReviews === 2) {
           interruptSecond = false;
-          response.writeHead(503).end("interrupted");
+          response.writeHead(503, { "Retry-After": "600" }).end("interrupted");
           return;
         }
         assert.deepEqual(data.allowedPeople, [
@@ -241,6 +241,8 @@ test("weekly retry preserves verified batches, checks person attribution and mer
         // An incomplete response must retry, never silently lose an approved claim.
         if (organizations === 1) assignments.pop();
         if (organizations === 2) assert.match(data.validationError, /遗漏/);
+        if (organizations === 3)
+          assert.match(data.chapterFeedback, /该工作是张三本人完成/);
         value = { assignments };
       } else if (data.proposedClaims) {
         value = {
@@ -299,14 +301,15 @@ test("weekly retry preserves verified batches, checks person attribution and mer
   try {
     const job = service.start(meeting.id, "analyze");
     await wait();
-    const failed = store.get<Job>("jobs", job.id);
-    assert.match(failed.error!, /该工作是张三本人完成/);
-    assert.equal(store.get<Meeting>("meetings", meeting.id).analyses.length, 0);
-    const checkpoint = [...failed.checkpoint!],
-      originalGenerations = generations;
-    service.retry(job.id);
-    await wait();
     const interrupted = store.get<Job>("jobs", job.id);
+    assert.equal(
+      chapterReviews,
+      2,
+      "rejected attribution is revised and rechecked automatically",
+    );
+    assert.equal(store.get<Meeting>("meetings", meeting.id).analyses.length, 0);
+    const checkpoint = [...interrupted.checkpoint!],
+      originalGenerations = generations;
     assert.match(interrupted.error!, /503/);
     const batchCount = Number(interrupted.step.split("/").at(-1));
     assert.ok(batchCount > 1);

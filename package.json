@@ -1,6 +1,6 @@
 {
   "name": "meeting-recorder",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "private": true,
   "type": "module",
   "description": "Local-first meeting recorder and evidence-linked analysis",

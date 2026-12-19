@@ -118,6 +118,10 @@ export const messages = {
   "归并全场议题 {p0}/{p1}": "Combining meeting topics {p0}/{p1}",
   按模板提炼全场纪要: "Writing meeting minutes with the template",
   修订全场总览: "Revising the meeting overview",
+  修订未通过依据核对的纪要条目:
+    "Revising a point that failed the evidence check",
+  "纪要核对本批只允许 {p0}。遗漏 {p1}，重复 {p2}，越界 {p3}。每个 proposed.index 必须原样返回一次，不要重新编号或单独核对 facts.index。":
+    "This batch expects {p0}. Missing IDs {p1}, duplicates {p2}, unexpected IDs {p3}. Return each proposed.index exactly once. Do not renumber or review facts.index separately.",
   补充遗漏的纪要要点: "Adding a missing takeaway to the minutes",
   "待办依据 {p0} 的期限不同或部分未注明期限。请在正文中按期限拆成独立条目，总览省略这些待办，不能把一个任务的期限套用到另一个任务。":
     "Action sources {p0} have different or unspecified deadlines. Separate these actions by deadline in the body and omit them from the overview. Do not apply one action's deadline to another.",
@@ -885,6 +889,37 @@ export const messages = {
   处理失败: "Processing failed",
   任务已取消: "Task cancelled",
   已有纪要: "Notes available",
+  基础版纪要: "Basic minutes",
+  正在提炼纪要: "Refining minutes",
+  录制已保存: "Recording saved",
+  结束并生成纪要: "Stop and generate minutes",
+  "在本机转录并将文字发送至分析服务，不发送画面。":
+    "Transcribe locally and send the text to the analysis service. No images will be sent.",
+  "将音频发送至转录服务，将文字发送至分析服务，不发送画面。":
+    "Send audio to the transcription service and text to the analysis service. No images will be sent.",
+  正在自动恢复服务连接: "Reconnecting to the service",
+  正在修复模型输出: "Correcting the model response",
+  正在等待网络恢复: "Waiting for the network to reconnect",
+  正在恢复上次任务: "Resuming the previous task",
+  仅支持对正常保存且尚未转录的有声会议生成纪要:
+    "This action needs a saved recording with audio and no existing transcript.",
+  "会议资料已改变，请新建任务": "The meeting has changed. Start a new task.",
+  "服务配置已改变，请新建任务":
+    "The service settings have changed. Start a new task.",
+  技术详情: "Technical details",
+  "请释放磁盘空间后重试。": "Free up disk space and retry.",
+  "请在服务设置中检查访问凭据。": "Check your credentials in service settings.",
+  "基础版纪要可用，可重试提炼。":
+    "Basic minutes are available. You can retry refinement.",
+  "已有纪要仍可查看，可重试提炼。":
+    "Your existing minutes are available. You can retry refinement.",
+  "转录已保存，可从上次进度重试。":
+    "Your transcript is saved. Retry from the last checkpoint.",
+  "录制已保存，可重试处理。":
+    "Your recording is saved. You can retry processing.",
+  "按已审核的详细分析分类整理，共 {p0} 条。展开依据可查看原文或画面。":
+    "Grouped from {p0} reviewed findings. Expand the evidence to see the original transcript or images.",
+  "查看其余 {p0} 条": "Show remaining items ({p0})",
   已有转录: "Transcript available",
   待转录: "Awaiting transcription",
   "待录制 / 导入": "Awaiting recording / import",

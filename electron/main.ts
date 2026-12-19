@@ -188,7 +188,7 @@ function secret(kind: "key" | "asrKey") {
   const path = join(app.getPath("userData"), `${kind}.encrypted`);
   return existsSync(path) ? safeStorage.decryptString(readFileSync(path)) : "";
 }
-function openStore() {
+function openStore(resume = false) {
   asrModels ??= new AsrModels(
     join(app.getPath("userData"), "models", asrCatalog.version),
     asrCatalog,
@@ -207,7 +207,7 @@ function openStore() {
   }
   mkdirSync(audioDir(), { recursive: true });
   store = new Store(join(library(), "library.sqlite"), settings);
-  store.recover();
+  const interrupted = store.recover();
   for (const m of store.all<Meeting>("meetings"))
     if (m.deletedAt) continue;
     else if (m.capture && m.capture.status !== "complete") {
@@ -240,7 +240,10 @@ function openStore() {
       if (image.isEmpty() || size.width * size.height > 2560 * 1440) return;
       return { ...size, pixels: image.toBitmap() };
     },
+    () => net.isOnline(),
   );
+  // A restored backup must never cause automatic data transmission.
+  if (resume) services.resumeInterrupted(interrupted);
 }
 function idle() {
   if (
@@ -363,7 +366,7 @@ function requestScreenStop(quit = false) {
   }
 }
 app.whenReady().then(async () => {
-  openStore();
+  openStore(true);
   powerMonitor.on("suspend", () => {
     if (screenRecording) void finishScreenCapture(screenRecording.id, true);
     if (recording) {

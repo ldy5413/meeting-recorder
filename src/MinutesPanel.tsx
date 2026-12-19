@@ -10,9 +10,37 @@ import type {
   Request,
 } from "../shared/types";
 import { analysisIsStale } from "../shared/minutes";
+import { basicMinutes } from "../shared/basic-minutes";
+import { labelsFor } from "../shared/language";
 import { contextOf } from "../shared/analysis";
 import { t, templateName, languageName, uiLocale } from "./i18n";
 import "./minutes.css";
+
+function BasicSection({
+  title,
+  indices,
+  render,
+}: {
+  title: string;
+  indices: number[];
+  render: (index: number) => ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <section className="minutes-section">
+      <h3>
+        {title} · {indices.length}
+      </h3>
+      <ul>{indices.slice(0, 3).map(render)}</ul>
+      {indices.length > 3 && (
+        <details onToggle={(e) => setExpanded(e.currentTarget.open)}>
+          <summary>{t("查看其余 {p0} 条", { p0: indices.length - 3 })}</summary>
+          {expanded && <ul>{indices.slice(3).map(render)}</ul>}
+        </details>
+      )}
+    </section>
+  );
+}
 
 export function MinutesPanel({
   meeting,
@@ -54,6 +82,7 @@ export function MinutesPanel({
         j.meetingId === meeting.id && ["queued", "running"].includes(j.status),
     );
   const stale = analysisIsStale(meeting, analysis);
+  const basic = basicMinutes(meeting, analysis);
   const evidence = (indices: number[]) => (
     <details className="minutes-evidence">
       <summary>
@@ -146,6 +175,39 @@ export function MinutesPanel({
             <p className="muted">{t("详细分析中没有通过审核的事实条目。")}</p>
           )}
         </>
+      ) : basic.length ? (
+        <div className="basic-minutes">
+          <h3>{t("基础版纪要")}</h3>
+          <p className="muted">
+            {t(
+              "按已审核的详细分析分类整理，共 {p0} 条。展开依据可查看原文或画面。",
+              { p0: analysis.claims.length },
+            )}
+          </p>
+          {basic.map(({ kind, indices }) => (
+            <BasicSection
+              key={kind}
+              title={labelsFor(analysis.language)[kind]}
+              indices={indices}
+              render={(i) => {
+                const claim = analysis.claims[i];
+                return (
+                  <li key={i}>
+                    <p>{claim.text}</p>
+                    {claim.kind === "todo" && (
+                      <p className="muted">
+                        {t("负责人：")}
+                        {claim.owner || t("未明确")}　{t("截止：")}
+                        {claim.due || t("未明确")}
+                      </p>
+                    )}
+                    {evidence([i])}
+                  </li>
+                );
+              }}
+            />
+          ))}
+        </div>
       ) : (
         <div className="minutes-empty">
           <h3>{t("把整场会议的重点放在一起")}</h3>

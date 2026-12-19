@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Store } from "../electron/store";
-import { Services } from "../electron/services";
+import { ModelOutputError, Services } from "../electron/services";
 import { organizeMinutes } from "../electron/minutes";
 import {
   validateMinutes,
@@ -185,6 +185,150 @@ test("synthesis validates references, decisions, action coverage and weekly pers
   } finally {
     store.close();
   }
+});
+
+test("only omitted children default to empty arrays, including nested sections", () => {
+  const leaf = { title: "进展", items: [point] };
+  const parse = (section: unknown) =>
+    validateMinutes({ overview: [point], sections: [section] }, 1);
+  const parent = { title: "议题", items: [], children: [leaf] };
+  assert.deepEqual(parse(parent).sections[0].children[0].children, []);
+  for (const children of [null, {}, ""]) {
+    assert.throws(() => parse({ ...leaf, children }), /children/);
+  }
+  assert.throws(() => parse({ ...leaf, items: [] }), /空章节/);
+});
+
+test("an omitted children field needs no model correction", async (t) => {
+  const { store, meeting, service } = fixture();
+  t.after(() => store.close());
+  let calls = 0;
+  service.chat = async (_system, data: any) => {
+    if (data.minutesTask !== "compose") return minutesFixture(data)!;
+    calls++;
+    const value = {
+      overview: [point],
+      sections: [
+        { title: "后续待办", items: [{ ...point, sourceIndices: [0, 0] }] },
+        { title: "未提及", items: [], children: [{ title: "空", items: [] }] },
+      ],
+    };
+    return { value, raw: JSON.stringify(value) };
+  };
+  const job = service.start(meeting.id, "synthesize");
+  await idle(service);
+  assert.equal(store.get<Job>("jobs", job.id).status, "complete");
+  assert.equal(calls, 1);
+  assert.deepEqual(
+    currentMinutes(store.get<Meeting>("meetings", meeting.id))!.content,
+    draft(),
+  );
+});
+
+test("composition repairs structure and then a misplaced topic before auditing the draft", async (t) => {
+  const { store, meeting, analysis, service } = fixture();
+  t.after(() => store.close());
+  analysis.claims[0].kind = "topic";
+  analysis.claims.push({
+    ...analysis.claims[0],
+    kind: "decision",
+    text: "保留接口",
+  });
+  store.put("meetings", meeting);
+  const stages: string[] = [];
+  let compose = 0;
+  service.chat = async (_system, data: any) => {
+    stages.push(data.minutesTask);
+    if (data.minutesTask !== "compose") return minutesFixture(data)!;
+    compose++;
+    const decision = { text: "保留接口", sourceIndices: [1] };
+    const topic = { text: "讨论接口验证", sourceIndices: [0] };
+    const value = {
+      overview: [topic],
+      sections: [
+        {
+          title: "决策",
+          items: [],
+          children:
+            compose === 1
+              ? null
+              : [
+                  {
+                    title: "接口",
+                    items: compose === 2 ? [decision, topic] : [decision],
+                  },
+                ],
+        },
+        ...(compose === 2 ? [] : [{ title: "进展", items: [topic] }]),
+      ],
+    };
+    if (compose === 3) {
+      assert.match(data.validationError, /决策.*接口.*第2条/);
+      assert.match(data.validationError, /当前引用.*\[0\].*topic/);
+      assert.match(data.validationError, /语音决策.*\[1\]/);
+      assert.match(data.validationError, /不得.*无关/);
+    }
+    return { value, raw: JSON.stringify(value) };
+  };
+  const job = service.start(meeting.id, "synthesize");
+  await idle(service);
+  const saved = store.get<Job>("jobs", job.id);
+  assert.equal(saved.status, "complete", saved.error ?? undefined);
+  assert.deepEqual(stages, [
+    "agenda",
+    "compose",
+    "compose",
+    "compose",
+    "support",
+    "coverage",
+  ]);
+  const sections = currentMinutes(store.get<Meeting>("meetings", meeting.id))!
+    .content.sections;
+  assert.deepEqual(sections[0].children[0].items[0].sourceIndices, [1]);
+  assert.deepEqual(sections[1].items[0].sourceIndices, [0]);
+  assert.deepEqual(sections[1].children, []);
+});
+
+test("composition stops after repeated unsupported decisions without saving minutes", async (t) => {
+  const { store, meeting, service } = fixture();
+  t.after(() => store.close());
+  let calls = 0;
+  service.chat = async (_system, data: any) => {
+    if (data.minutesTask !== "compose") return minutesFixture(data)!;
+    calls++;
+    const value = {
+      overview: [point],
+      sections: [{ title: "决策", items: [point] }],
+    };
+    return { value, raw: JSON.stringify(value) };
+  };
+  const job = service.start(meeting.id, "synthesize");
+  await idle(service);
+  const saved = store.get<Job>("jobs", job.id);
+  assert.equal(saved.status, "failed");
+  assert.match(saved.error!, /语音决策.*\[\].*省略决策章节/);
+  assert.equal(calls, 3);
+  assert.equal(saved.modelRepairs, 1);
+  assert.equal(
+    currentMinutes(store.get<Meeting>("meetings", meeting.id)),
+    undefined,
+  );
+});
+
+test("invalid JSON and invalid compose shape share a single format retry", async (t) => {
+  const { store, meeting, service } = fixture();
+  t.after(() => store.close());
+  let calls = 0;
+  service.chat = async (_system, data: any) => {
+    if (data.minutesTask !== "compose") return minutesFixture(data)!;
+    if (++calls === 1) throw new ModelOutputError("invalid JSON", "{");
+    return { value: {}, raw: "{}" };
+  };
+  const job = service.start(meeting.id, "synthesize");
+  await idle(service);
+  assert.equal(store.get<Job>("jobs", job.id).status, "failed");
+  assert.equal(calls, 3);
+  assert.equal(store.get<Job>("jobs", job.id).modelRepairs, 1);
 });
 
 test("failed synthesis retains detailed results, retry reuses draft and creates independent versions", async () => {
@@ -415,6 +559,171 @@ test("truncated whole-meeting prose is never saved or split and retry keeps appr
   ]);
 });
 
+test("extra positive fact reviews preserve a rejected point and its final targeted revision", async (t) => {
+  const { store, meeting, analysis, service, config } = fixture();
+  t.after(() => store.close());
+  config.contextBudget = 100000;
+  const facts = Array.from({ length: 9 }, (_, i) => i + 6);
+  for (let i = 1; i <= 14; i++)
+    analysis.claims.push({
+      ...analysis.claims[0],
+      kind: "topic",
+      text: `Fact ${i}`,
+    });
+  const items = Array.from({ length: 5 }, (_, i) => ({
+    text: `Item ${i}`,
+    sourceIndices: [i],
+  }));
+  items[0].sourceIndices.push(...facts);
+  store.put("meetings", meeting);
+  let drafts = 0,
+    coverage = 0,
+    revisions = 0;
+  const batches: number[][] = [];
+  service.chat = async (_system, data: any) => {
+    let value;
+    if (data.minutesTask === "compose") {
+      items[4].text = `Draft ${++drafts}`;
+      value = {
+        overview: [point],
+        sections: [
+          { title: "进展", items: structuredClone(items), children: [] },
+        ],
+      };
+    } else if (data.minutesTask === "support") {
+      const ids = data.proposed.map((p: any) => p.index);
+      batches.push(ids);
+      assert.deepEqual(data.requiredIndices, ids);
+      const reviews = data.proposed
+        .map((p: any) => ({
+          index: p.index,
+          supported: p.index !== 5 || p.text === "修订内容",
+          reason: "缺少理由的依据",
+        }))
+        .reverse();
+      if (drafts === 3 && !revisions)
+        reviews.push(
+          ...facts.map((index) => ({ index, supported: true, reason: "fact" })),
+        );
+      value = { reviews };
+    } else if (data.minutesTask === "revise") {
+      revisions++;
+      assert.equal(data.issue.index, 5);
+      assert.equal(data.issue.reason, "缺少理由的依据");
+      assert.deepEqual(
+        data.proposed.facts.map((f: any) => f.index),
+        [4],
+      );
+      value = { text: "修订内容" };
+    } else {
+      if (data.minutesTask === "coverage") coverage++;
+      return minutesFixture(data)!;
+    }
+    return { value, raw: JSON.stringify(value) };
+  };
+  const job = service.start(meeting.id, "synthesize");
+  await idle(service);
+  const saved = store.get<Job>("jobs", job.id);
+  assert.equal(saved.status, "complete", saved.error ?? undefined);
+  assert.equal(drafts, 3);
+  assert.equal(revisions, 1);
+  assert.equal(coverage, 4);
+  assert.deepEqual(batches, [
+    [0, 1, 2, 3, 4, 5],
+    [0, 1, 2, 3, 4, 5],
+    [0, 1, 2, 3, 4, 5],
+    [5],
+  ]);
+  const result = currentMinutes(store.activeMeeting(meeting.id))!;
+  assert.deepEqual(result.content.sections[0].items, [
+    ...items.slice(0, 4),
+    { text: "修订内容", sourceIndices: [4] },
+  ]);
+});
+
+test("negative extra fact verdicts require correction and a rejected final edit is never saved", async (t) => {
+  const { store, meeting, analysis, service } = fixture();
+  t.after(() => store.close());
+  analysis.claims.push(
+    ...[1, 2].map(() => ({ ...analysis.claims[0], kind: "topic" as const })),
+  );
+  store.put("meetings", meeting);
+  let support = 0,
+    revisions = 0;
+  service.chat = async (_system, data: any) => {
+    let value;
+    if (data.minutesTask === "compose") {
+      value = draft();
+      value.sections[0].items = [{ ...point, sourceIndices: [0, 2] }];
+    } else if (data.minutesTask === "support") {
+      support++;
+      if (support === 2) assert.match(data.validationError, /越界 \[2\]/);
+      const reviews = data.proposed.map((p: any) => ({
+        index: p.index,
+        supported: support === 1 || p.index === 0,
+        reason: "check",
+      }));
+      if (support === 1)
+        reviews.push({
+          index: 2,
+          supported: false,
+          reason: "unsupported fact",
+        });
+      value = { reviews };
+    } else if (data.minutesTask === "revise") {
+      revisions++;
+      value = { text: "仍然没有依据" };
+    } else return minutesFixture(data)!;
+    return { value, raw: JSON.stringify(value) };
+  };
+  const job = service.start(meeting.id, "synthesize");
+  await idle(service);
+  const failed = store.get<Job>("jobs", job.id);
+  assert.equal(failed.status, "failed");
+  assert.match(failed.error!, /未通过依据或覆盖核对/);
+  assert.equal(support, 5);
+  assert.equal(revisions, 1);
+  assert.equal(currentMinutes(store.activeMeeting(meeting.id)), undefined);
+});
+
+test("invalid reviews report missing, duplicate and unknown IDs and split only the failed batch", async (t) => {
+  const { store, meeting, service } = fixture();
+  t.after(() => store.close());
+  const groups: number[][] = [];
+  const feedback: string[] = [];
+  let fail = true;
+  service.chat = async (_system, data: any) => {
+    if (data.minutesTask !== "support") return minutesFixture(data)!;
+    const ids = data.proposed.map((p: any) => p.index);
+    groups.push(ids);
+    if (data.validationError) feedback.push(data.validationError);
+    if (ids.length === 1 && (ids[0] === 0 || !fail))
+      return minutesFixture(data)!;
+    const value = {
+      reviews: (ids.length > 1 ? [0, 0, 99] : [0]).map((index) => ({
+        index,
+        supported: true,
+        reason: "test",
+      })),
+    };
+    return { value, raw: JSON.stringify(value) };
+  };
+  const job = service.start(meeting.id, "synthesize");
+  await idle(service);
+  const failed = store.get<Job>("jobs", job.id);
+  assert.equal(failed.status, "failed");
+  assert.match(feedback[0], /遗漏.*\[1\].*重复.*\[0\].*越界.*\[99\]/);
+  assert.match(failed.error!, /本批.*\[1\]/);
+  assert.deepEqual(groups, [[0, 1], [0, 1], [0], [1], [1], [1]]);
+  assert.equal(currentMinutes(store.activeMeeting(meeting.id)), undefined);
+  fail = false;
+  groups.length = 0;
+  service.retry(job.id);
+  await idle(service);
+  assert.equal(store.get<Job>("jobs", job.id).status, "complete");
+  assert.deepEqual(groups, [[0, 1], [0, 1], [1]]);
+});
+
 test("malformed coverage responses receive an explicit correction before minutes can be saved", async (t) => {
   for (const invalid of [{}, [], { missing: null }, { missing: [{}] }]) {
     await t.test(JSON.stringify(invalid), async () => {
@@ -472,12 +781,12 @@ test("repeated empty coverage objects fail safely and retry reuses completed min
     assert.match(failed.error!, /全场内容覆盖检查返回格式错误/);
     assert.ok(failed.error!.includes('{"missing":[]}'));
     assert.equal(JSON.stringify(store.get("meetings", meeting.id)), before);
-    assert.deepEqual(calls, { agenda: 1, compose: 1, support: 1, coverage: 2 });
+    assert.deepEqual(calls, { agenda: 1, compose: 1, support: 1, coverage: 3 });
     fail = false;
     service.retry(job.id);
     await idle(service);
     assert.equal(store.get<Job>("jobs", job.id).status, "complete");
-    assert.deepEqual(calls, { agenda: 1, compose: 1, support: 1, coverage: 3 });
+    assert.deepEqual(calls, { agenda: 1, compose: 1, support: 1, coverage: 4 });
     assert.equal(
       store.get<Meeting>("meetings", meeting.id).analyses[0].minutes!.length,
       1,

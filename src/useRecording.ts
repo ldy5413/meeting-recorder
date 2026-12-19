@@ -42,7 +42,8 @@ export function useRecording(
   const stop = async ({
     notice,
     transcribe,
-  }: { notice?: string; transcribe?: boolean } = {}) => {
+    minutes,
+  }: { notice?: string; transcribe?: boolean; minutes?: boolean } = {}) => {
     const current = recorder.current;
     if (!current || saving.current) return;
     saving.current = true;
@@ -50,7 +51,13 @@ export function useRecording(
     setRecordState("saving");
     try {
       await current.stop();
-      if (transcribe && current.id) {
+      if (minutes && current.id) {
+        await api.invoke({
+          op: "job.start",
+          id: current.id,
+          kind: "recordingMinutes",
+        });
+      } else if (transcribe && current.id) {
         await api.invoke({
           op: "job.start",
           id: current.id,
@@ -218,6 +225,13 @@ export function useRecording(
     levels,
     captureName,
     recordingId: recorder.current?.id,
+    canGenerateMinutes: !!(
+      state?.settings.consent &&
+      state.settings.model.trim() &&
+      (state.settings.asrMode !== "local" || state.asrModels) &&
+      recorder.current &&
+      hasAudio(recorder.current)
+    ),
     canTranscribeLocally:
       !!state?.asrModels && !!recorder.current && hasAudio(recorder.current),
     view,

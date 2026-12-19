@@ -148,7 +148,7 @@ export const MinutesSectionSchema: z.ZodType<MinutesSection> = z.lazy(() =>
   z.object({
     title: z.string().trim().min(1).max(160),
     items: z.array(MinutesPointSchema).max(30),
-    children: z.array(MinutesSectionSchema).max(30),
+    children: z.array(MinutesSectionSchema).max(30).default([]),
   }),
 );
 export const MinutesContentSchema = z.object({
@@ -227,6 +227,9 @@ export interface RecordItem {
   }[];
 }
 export interface Job {
+  resume?: { services: string; projectId: string | null };
+  connectionRetries?: number;
+  modelRepairs?: number;
   transcription?: { mode: "local" | "remote"; language: "zh" | "en" };
   language?: ResolvedLanguage;
   stepMessage?: Message;
@@ -442,6 +445,7 @@ export const RequestSchema = z.discriminatedUnion("op", [
       "transcribe",
       "transcribeLocal",
       "transcribeAndAnalyze",
+      "recordingMinutes",
       "analyze",
       "speakers",
       "visuals",

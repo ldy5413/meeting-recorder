@@ -131,6 +131,23 @@
 .minutes-empty {
   padding: 24px 0 10px;
 }
+.basic-minutes summary,
+.job summary {
+  cursor: pointer;
+}
+.job details {
+  color: var(--muted);
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.job > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.basic-minutes .minutes-section > h3 {
+  font-size: 15px;
+  margin-bottom: 8px;
+}
 @media (max-width: 700px) {
   .minutes-overview {
     padding: 16px;

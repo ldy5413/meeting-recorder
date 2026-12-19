@@ -10,17 +10,25 @@ import { MinutesContentSchema } from "./types";
 
 export function minutesPoints(
   content: MinutesContent,
-): { point: MinutesPoint; headings: string[] }[] {
+): { point: MinutesPoint; headings: string[]; itemIndex: number }[] {
   const walk = (
     sections: MinutesSection[],
     parents: string[],
   ): ReturnType<typeof minutesPoints> =>
     sections.flatMap((s) => [
-      ...s.items.map((point) => ({ point, headings: [...parents, s.title] })),
+      ...s.items.map((point, itemIndex) => ({
+        point,
+        headings: [...parents, s.title],
+        itemIndex,
+      })),
       ...walk(s.children, [...parents, s.title]),
     ]);
   return [
-    ...content.overview.map((point) => ({ point, headings: [] })),
+    ...content.overview.map((point, itemIndex) => ({
+      point,
+      headings: [],
+      itemIndex,
+    })),
     ...walk(content.sections, []),
   ];
 }
