@@ -257,7 +257,11 @@ test("import video, recognize frames, analyze, follow image citation and exclude
     await expect(page.getByText(/原文或画面选择已修改/)).toBeVisible();
     await page.getByRole("button", { name: "详细分析", exact: true }).click();
     await page.getByRole("button", { name: "↗ 画面 1", exact: true }).click();
-    await expect(page.getByText("蓝色背景", { exact: true })).toBeVisible();
+    await expect(
+      page
+        .locator(".visual-observation")
+        .getByText("蓝色背景", { exact: true }),
+    ).toBeVisible();
     // A mixed reference cannot bypass the IPC schema.
     const result = await page.evaluate(
       async ({ id, random }) => {

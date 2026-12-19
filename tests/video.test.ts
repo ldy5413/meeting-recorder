@@ -2,7 +2,13 @@ import { languageFixture, languageHttpFixture } from "./language-fixture";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  readdirSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer } from "node:http";
@@ -23,6 +29,10 @@ import {
   mediaCommand,
   importMedia,
   extractFrames,
+  readScreenshot,
+  selectFrameTimes,
+  samePixels,
+  inspectPixels,
   frameDirectory,
   probeVideo,
   videoAudio,
@@ -414,6 +424,85 @@ test("original-image review rejects false visual facts, retries failed work and 
   }
 });
 
+test("stable slide sampling skips transitions, protects local edits and keeps a scrolling timeline", () => {
+  const slide = (n: number) => Buffer.alloc(160 * 90, n);
+  const edited = slide(200);
+  edited.fill(80, 500, 508);
+  const sample = (images: Buffer[]) => {
+    const scan = selectFrameTimes();
+    images.forEach((image, i) => scan.add(image, i * 2));
+    return scan.finish();
+  };
+  assert.deepEqual(
+    sample([
+      slide(20),
+      slide(20),
+      slide(100),
+      slide(200),
+      slide(200),
+      edited,
+      edited,
+    ]),
+    [0, 6, 10],
+  );
+  assert.deepEqual(
+    sample([slide(20), slide(20), slide(200), slide(20), slide(20)]),
+    [0, 4, 8],
+  );
+  // A page appears briefly, changes slightly, then returns to a moving cursor.
+  const page = slide(20);
+  page.fill(200, 0, 610);
+  const updated = Buffer.from(page);
+  updated.fill(200, 610, 700);
+  const returned = slide(20);
+  returned.fill(200, 800, 860);
+  assert.deepEqual(
+    sample([slide(20), slide(20), page, updated, returned, slide(20)]),
+    [0, 6, 10],
+  );
+  assert.deepEqual(sample(Array(50).fill(slide(200))), [0, 90]);
+  const cursor = slide(200);
+  cursor.fill(45, 500, 505);
+  assert.deepEqual(
+    sample([slide(200), slide(200), cursor, cursor, cursor]),
+    [0],
+  );
+  const scrolling = sample(
+    Array.from({ length: 30 }, (_, i) => slide((i * 37) % 255)),
+  );
+  assert.ok(scrolling.length >= 6 && scrolling.at(-1)! >= 50);
+  const yuv = Buffer.alloc(160 * 90 * 3, 128);
+  const light = Buffer.from(yuv);
+  light.fill(220, 160 * 90, 160 * 90 + 10);
+  assert.deepEqual(sample([yuv, yuv, light, light]), [0, 4]);
+  const noise = Buffer.from(yuv);
+  noise.fill(140, 160 * 90);
+  assert.deepEqual(sample([yuv, yuv, noise, noise]), [0]);
+  const a = slide(200),
+    b = slide(201);
+  assert.ok(samePixels(a, b));
+  b[500] = 85;
+  assert.equal(samePixels(a, b), false);
+});
+
+test("local blank detection checks every pixel and dense layouts retain small marks", () => {
+  const image = Buffer.alloc(320 * 180 * 4, 255);
+  const inspect = () =>
+    inspectPixels({ pixels: image, width: 320, height: 180 });
+  assert.ok(inspect().blank);
+  image[image.length - 2] = 220;
+  assert.ok(!inspect().blank);
+  for (let i = 0; i < image.length; i += 4) image.fill(0, i, i + 3);
+  assert.ok(inspect().blank);
+  image[4] = 40;
+  assert.ok(!inspect().blank);
+  assert.ok(!inspect().dense);
+  for (let i = 0; i < image.length; i += 8) image.fill(255, i, i + 3);
+  assert.ok(inspect().dense);
+  image.fill(100);
+  assert.ok(!inspect().blank);
+});
+
 test("local media processing imports an actual video, extracts scene frames and audio without changing source", async (t) => {
   try {
     await mediaCommand("ffmpeg", ["-version"]);
@@ -485,6 +574,148 @@ test("local media processing imports an actual video, extracts scene frames and 
   } finally {
     f.store.close();
   }
+});
+
+test("prefetch one FFmpeg batch during inference and resume the persisted prefix after failure", async (t) => {
+  try {
+    await mediaCommand("ffmpeg", ["-version"]);
+  } catch {
+    return t.skip("FFmpeg not installed");
+  }
+  const f = fixture();
+  t.after(() => f.store.close());
+  const source = join(f.root, "pages.mp4");
+  // Green and red have almost the same luminance; both states must survive.
+  const colors = [
+    "black",
+    "white",
+    "blue",
+    "yellow",
+    "green",
+    "red",
+    "cyan",
+    "purple",
+    "lime",
+    "navy",
+  ];
+  await mediaCommand("ffmpeg", [
+    "-nostdin",
+    "-v",
+    "error",
+    ...colors.flatMap((c) => [
+      "-f",
+      "lavfi",
+      "-i",
+      `color=c=${c}:s=160x90:r=2:d=6`,
+    ]),
+    "-filter_complex",
+    `concat=n=${colors.length}:v=1:a=0`,
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    source,
+  ]);
+  const m = await importMedia(
+    f.store,
+    f.audio,
+    f.store.createMeeting("Pages", null).id,
+    source,
+  );
+  const directory = frameDirectory(f.audio);
+  const originals = readdirSync(directory);
+  const count = () => readdirSync(directory).length - originals.length;
+  const config: Settings = {
+    baseUrl: "http://localhost",
+    asrUrl: "http://localhost",
+    model: "fixture",
+    contextBudget: 232768,
+    consent: true,
+    visualConsent: true,
+  };
+  const svc = new Services(
+    f.store,
+    f.audio,
+    () => config,
+    () => "",
+  );
+  const current = () => f.store.get<Meeting>("meetings", m.id).video!;
+  const job = {} as Job;
+  let calls = 0;
+  svc.chat = async (_system, input: any) => {
+    const frames = (input.imageOrder ?? ["F1"]).map((frameId: string) => ({
+      frameId,
+      contentType: "content",
+      title: frameId,
+      text: frameId,
+      parameters: [],
+    }));
+    if (++calls === 1) {
+      assert.equal(current().extracted, false);
+      assert.equal(current().frames.length, 4);
+      const until = Date.now() + 5000;
+      while (count() < 8 && Date.now() < until)
+        await new Promise((r) => setTimeout(r, 5));
+      assert.equal(count(), 8);
+      frames.pop();
+    } else if (calls === 2) throw new Error("unavailable");
+    const value = input.imageOrder ? { frames } : frames[0];
+    return { value, raw: JSON.stringify(value) };
+  };
+  await assert.rejects(
+    svc.prepareVisuals(m, job, new AbortController().signal, () => {}),
+    /unavailable/,
+  );
+  const prefix = current().frames;
+  assert.equal(prefix.filter((p) => p.model).length, 3);
+  assert.equal(count(), 4);
+  assert.ok(!current().extracted);
+  const mismatch = f.store.get<Meeting>("meetings", m.id);
+  mismatch.video!.frames[0].start++;
+  await assert.rejects(
+    svc.prepareVisuals(mismatch, job, new AbortController().signal, () => {}),
+    /录像选帧时间已变化/,
+  );
+  assert.equal(count(), 4);
+  assert.deepEqual(current().frames, prefix);
+  await svc.prepareVisuals(
+    f.store.get<Meeting>("meetings", m.id),
+    job,
+    new AbortController().signal,
+    () => {},
+  );
+  assert.ok(current().extracted);
+  assert.deepEqual(
+    current()
+      .frames.slice(0, 4)
+      .map((p) => p.id),
+    prefix.map((p) => p.id),
+  );
+  assert.equal(current().frames.length, colors.length);
+  assert.ok(current().frames.every((p) => p.model));
+  assert.equal(count(), colors.length);
+
+  const cancelled = await importMedia(
+    f.store,
+    f.audio,
+    f.store.createMeeting("Cancel", null).id,
+    source,
+  );
+  const controller = new AbortController();
+  svc.chat = async () => {
+    controller.abort();
+    controller.signal.throwIfAborted();
+    throw new Error("unexpected response");
+  };
+  await assert.rejects(
+    svc.prepareVisuals(cancelled, {} as Job, controller.signal, () => {}),
+    { name: "AbortError" },
+  );
+  const partial = f.store.get<Meeting>("meetings", cancelled.id).video!;
+  assert.ok(!partial.extracted);
+  assert.equal(partial.frames.length, 4);
+  assert.ok(partial.frames.every((frame) => !frame.model));
+  assert.equal(count(), colors.length + 4);
 });
 
 test("frame extraction preserves the timeline when a recording changes resolution before an audio-only tail", async (t) => {
@@ -575,6 +806,8 @@ test("frame extraction preserves the timeline when a recording changes resolutio
     ]);
     const image = JSON.parse(raw.toString()).streams[0];
     assert.deepEqual([image.width, image.height], dimensions);
+    const screenshot = await readScreenshot(directory, frames[index]);
+    assert.deepEqual([screenshot.width, screenshot.height], dimensions);
     const pixels = await mediaCommand("ffmpeg", [
       "-nostdin",
       "-v",

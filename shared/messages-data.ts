@@ -118,6 +118,7 @@ export const messages = {
   "归并全场议题 {p0}/{p1}": "Combining meeting topics {p0}/{p1}",
   按模板提炼全场纪要: "Writing meeting minutes with the template",
   修订全场总览: "Revising the meeting overview",
+  补充遗漏的纪要要点: "Adding a missing takeaway to the minutes",
   "待办依据 {p0} 的期限不同或部分未注明期限。请在正文中按期限拆成独立条目，总览省略这些待办，不能把一个任务的期限套用到另一个任务。":
     "Action sources {p0} have different or unspecified deadlines. Separate these actions by deadline in the body and omit them from the overview. Do not apply one action's deadline to another.",
   "总览重复了未通过依据核对的表述，请改用独立、简短且有直接依据的要点":
@@ -391,6 +392,13 @@ export const messages = {
   "画面变化过多，超过 600 张分析上限，请缩短录像或分段导入":
     "Video exceeds the 600-frame analysis limit. Shorten it or import sections.",
   录像没有可解码画面: "Video contains no decodable frames",
+  "录像选帧时间已变化，无法继续提取":
+    "Frame timestamps have changed. Extraction cannot resume.",
+  "画面识别流意外中断，请重试":
+    "The frame recognition stream ended unexpectedly. Please retry.",
+  "画面识别输出循环重复，已停止接收":
+    "Stopped receiving the frame recognition response because it kept repeating.",
+  返回的画面数量超过请求: "The model returned more frames than requested",
   "此录像没有音轨，可直接识别画面并生成画面分析":
     "This video has no audio. Recognize its frames and generate a visual analysis.",
   画面路径无效: "Invalid frame path",
@@ -744,6 +752,11 @@ export const messages = {
   "请先在「服务与备份」确认关键画面的发送范围。":
     "First confirm frame sharing permissions in Services and backup.",
   保存并生成分析: "Save and generate analysis",
+  转录并分析: "Transcribe and analyze",
+  仅支持对尚未转录的有声录像执行本机转录并分析:
+    "Local transcription and analysis requires a video with audio and no transcript.",
+  "将在本机转录并自动分析。勾选关键画面后，转录期间就会向分析服务发送截图。":
+    "Transcribe locally and start analysis automatically. If you include key frames, screenshots will be sent to the analysis service during transcription.",
   "补充本次会议的上下文，帮助识别术语和理解讨论。":
     "Add context to help recognize terms and understand this meeting.",
   编辑会议信息: "Edit meeting details",
@@ -833,8 +846,8 @@ export const messages = {
   "图片模型名称（留空使用分析模型）":
     "Vision model (blank to use analysis model)",
   同一分析服务中支持图片的模型: "An image-capable model on the same service",
-  "关键画面识别和原图核对使用此模型。":
-    "Used to recognize frames and verify original images.",
+  "Qwen 识别画面时优先关闭思考。选择“跟随服务设置”时，Qwen 提取事实和组织章节的首次请求也会尝试关闭思考。审核和纪要仍使用上方设置。":
+    "Qwen first tries frame recognition without thinking. With the service default, Qwen also tries initial fact extraction and section grouping without thinking. Verification and minutes use the setting above.",
   数据发送范围: "Data sharing",
   "转录会发送所选会议音频、背景和关键词。分析会发送相关转录、背景、关键词、模板要求、校对的姓名映射及项目记录；问答会发送检索到的转录内容。远程服务的数据保留规则由你配置的服务提供方决定。":
     "Transcription sends selected audio, context and keywords. Analysis sends relevant transcripts, context, keywords, template instructions, reviewed speaker names and project records. Questions send retrieved transcripts. Data retention is governed by your configured service provider.",

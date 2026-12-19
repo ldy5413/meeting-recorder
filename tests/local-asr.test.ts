@@ -154,6 +154,187 @@ test("cancelled local work cannot save a late transcript; a new Chinese job rout
   }
 });
 
+function recording(runner: LocalAsrRunner) {
+  const settings = {
+    ...config,
+    consent: true,
+    visualConsent: true,
+    model: "vision",
+  };
+  const f = fixture(runner, settings);
+  f.m.video = {
+    width: 320,
+    height: 180,
+    hasAudio: true,
+    duration: 10,
+    revision: 0,
+    frames: [],
+    extracted: true,
+  };
+  f.m.context!.reportLanguage = "en";
+  f.store.put("meetings", f.m);
+  return { ...f, settings };
+}
+
+test("combined analysis overlaps local ASR and vision but waits for both before using speech", async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let transcribing = false,
+    visuals = 0,
+    calls = 0;
+  const f = recording({
+    async run() {
+      transcribing = true;
+      await gate;
+      transcribing = false;
+      return { segments: [segment()] };
+    },
+  });
+  t.after(f.close);
+  f.services.prepareVisuals = async (m) => {
+    assert.ok(transcribing);
+    visuals++;
+    m.video!.revision++;
+    f.store.put("meetings", m);
+  };
+  f.services.chat = async (_s, data: any) => {
+    assert.ok(!transcribing);
+    assert.equal(data.segments.length, 1);
+    calls++;
+    return { value: { claims: [] }, raw: '{"claims":[]}' };
+  };
+  const j = f.services.start(f.m.id, "transcribeAndAnalyze", true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(visuals, 1);
+  assert.equal(calls, 0);
+  release();
+  const done = await settled(f.services, j.id);
+  assert.equal(done.status, "complete", String(done.error));
+  assert.equal(calls, 1);
+  assert.equal(done.version, 1);
+  const saved = f.store.activeMeeting(f.m.id);
+  assert.equal(saved.segments.length, 1);
+  assert.equal(saved.analyses[0].version, 1);
+  assert.equal(saved.analyses[0].visual?.revision, 1);
+  assert.throws(() => f.services.start(f.m.id, "transcribeAndAnalyze", true));
+});
+
+test("a failed combined checkpoint rolls back the transcript and leaves the job retryable", async (t) => {
+  const f = recording({
+    async run() {
+      return { segments: [segment()] };
+    },
+  });
+  t.after(f.close);
+  f.services.chat = async () => ({
+    value: { claims: [] },
+    raw: '{"claims":[]}',
+  });
+  f.store.db.exec(`CREATE TEMP TRIGGER fail_checkpoint BEFORE UPDATE ON jobs
+    WHEN json_extract(NEW.data, '$.version') = 1 AND json_extract(NEW.data, '$.status') = 'running'
+    BEGIN SELECT RAISE(ABORT, 'checkpoint failed'); END`);
+  const j = f.services.start(f.m.id, "transcribeAndAnalyze", false);
+  const failed = await settled(f.services, j.id);
+  assert.match(failed.error!, /checkpoint failed/);
+  assert.equal(f.store.activeMeeting(f.m.id).version, 0);
+  assert.equal(failed.version, 0);
+  assert.equal(failed.transcription?.mode, "local");
+  f.store.db.exec("DROP TRIGGER fail_checkpoint");
+  f.services.retry(j.id);
+  const done = await settled(f.services, j.id);
+  assert.equal(done.status, "complete", done.error ?? "");
+  assert.equal(done.version, 1);
+  assert.equal(done.transcription, undefined);
+});
+
+test("a failed vision branch keeps the completed transcript and retries vision alone", async (t) => {
+  let runs = 0,
+    visuals = 0;
+  const f = recording({
+    async run() {
+      runs++;
+      await new Promise((resolve) => setImmediate(resolve));
+      return { segments: [segment()] };
+    },
+  });
+  t.after(f.close);
+  f.services.prepareVisuals = async () => {
+    if (!visuals++) throw Error("vision offline");
+  };
+  f.services.chat = async () => ({
+    value: { claims: [] },
+    raw: '{"claims":[]}',
+  });
+  const j = f.services.start(f.m.id, "transcribeAndAnalyze", true);
+  const failed = await settled(f.services, j.id);
+  assert.equal(failed.error, "vision offline");
+  assert.equal(failed.version, 1);
+  f.services.retry(j.id);
+  assert.equal((await settled(f.services, j.id)).status, "complete");
+  assert.equal(runs, 1);
+  assert.equal(visuals, 2);
+});
+
+test("combined work requires explicit local mode and consent; cancellation stops both branches", async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const signals: AbortSignal[] = [];
+  const f = recording({
+    async run(r) {
+      signals.push(r.signal);
+      await gate;
+      return { segments: [segment()] };
+    },
+  });
+  t.after(f.close);
+  f.services.prepareVisuals = async (_m, _j, signal) => {
+    signals.push(signal);
+    await gate;
+  };
+  f.settings.visualConsent = false;
+  assert.throws(() => f.services.start(f.m.id, "transcribeAndAnalyze", true));
+  f.settings.visualConsent = true;
+  f.settings.asrMode = "remote";
+  assert.throws(() => f.services.start(f.m.id, "transcribeAndAnalyze", true));
+  f.settings.asrMode = "local";
+  const job = f.services.start(f.m.id, "transcribeAndAnalyze", true);
+  await f.services.cancel(job.id);
+  release();
+  assert.equal((await settled(f.services, job.id)).status, "cancelled");
+  assert.equal(signals.length, 2);
+  assert.ok(signals.every((s) => s.aborted));
+  assert.equal(f.store.activeMeeting(f.m.id).version, 0);
+  const plain = f.services.start(f.m.id, "transcribe");
+  assert.equal((await settled(f.services, plain.id)).status, "complete");
+  assert.equal(signals.length, 3);
+});
+
+test("ASR failure aborts and drains pending vision before allowing a retry", async (t) => {
+  const f = recording({
+    async run() {
+      throw Error("speech failed");
+    },
+  });
+  t.after(f.close);
+  let drained = false;
+  f.services.prepareVisuals = async (_m, _j, signal) => {
+    await new Promise((resolve) =>
+      signal.addEventListener("abort", resolve, { once: true }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    drained = true;
+  };
+  const j = f.services.start(f.m.id, "transcribeAndAnalyze", true);
+  assert.equal((await settled(f.services, j.id)).error, "speech failed");
+  assert.ok(drained);
+  f.store.saveTranscript(f.m.id, 0, [segment()], {});
+  assert.throws(() => f.services.retry(j.id), /版本已改变/);
+});
+
 test("missing bundled components fail clearly without leaving a transcript", async () => {
   const runner = new LocalAsr(
     join(tmpdir(), randomUUID()),

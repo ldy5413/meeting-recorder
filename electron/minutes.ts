@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Services } from "./services";
-import { batches } from "./services";
+import { batches, ModelOutputError } from "./services";
 import {
   MinutesPointSchema,
   type Analysis,
@@ -268,7 +268,8 @@ export async function synthesizeMinutes(
         }),
       )
       .digest("hex")}`;
-    if (stage === "compose" || stage === "overview") draftCacheKeys.add(key);
+    if (stage === "compose" || stage === "overview" || stage === "supplement")
+      draftCacheKeys.add(key);
     const cached = service.store.db
       .prepare("SELECT value FROM meta WHERE key=?")
       .get(key);
@@ -278,11 +279,17 @@ export async function synthesizeMinutes(
       auditIds.push(result.auditId);
       return result.value;
     }
+    // Reasoning and the JSON answer share the output allowance. chat() also
+    // caps this request at the context remaining after the full input.
     const result = await service.groundedChat(
       system,
       payload,
       validate,
       signal,
+      [],
+      {
+        maxTokens: config.maxOutputTokens ?? 32768,
+      },
     );
     const accepted =
       stage === "support"
@@ -297,6 +304,30 @@ export async function synthesizeMinutes(
     auditIds.push(result.auditId);
     return result.value;
   };
+  // Only independent batches can shrink. Composition and overview repair
+  // must continue to see the whole meeting.
+  async function runBatches<T>(
+    groups: T[][],
+    work: (group: T[], i: number) => Promise<void>,
+  ) {
+    for (let i = 0; i < groups.length;) {
+      signal.throwIfAborted();
+      const group = groups[i];
+      try {
+        await work(group, i);
+        i++;
+      } catch (error) {
+        signal.throwIfAborted();
+        if (
+          !(error instanceof ModelOutputError && error.outputLimit) ||
+          group.length < 2
+        )
+          throw error;
+        const mid = Math.ceil(group.length / 2);
+        groups.splice(i, 1, group.slice(0, mid), group.slice(mid));
+      }
+    }
+  }
   let content: MinutesContent = { overview: [], sections: [] };
   if (facts.length) {
     // Agree on meeting-level priorities before writing prose. This prevents a
@@ -316,12 +347,12 @@ export async function synthesizeMinutes(
       Math.max(1200, Math.floor(inputBudget / 2)),
       bytes,
     );
-    for (const [i, group] of agendaGroups.entries()) {
+    await runBatches(agendaGroups, async (group, i) => {
       job.step = `确定会议重点 ${i + 1}/${agendaGroups.length}`;
       save();
       const value = await call(
         "agenda",
-        `Act as a meeting editor. Choose the few essential whole-meeting topics, outcomes, blockers and next steps in these original facts, guided by the template. Output JSON {"topics":[{"text":"concise description of what readers must learn, retaining key outcome or unresolved issue","sourceIndices":[0,1]}],"detailIndices":[2]}. Account for each fact index in this batch exactly once, either inside ONE topic or detailIndices. Group related facts, do not turn every fact into a topic. Keep decisions distinct from alternatives. Do not merge commitments with different or uncertain speakers, scope or timing. All explicit todo/decision facts must be in topics. Screen configurations, file trees, per-row measurements, and supporting technical implementation suggestions usually belong in detailIndices unless they change the meeting's result or next steps. A topic may reference several supporting facts, but its description should convey the essential takeaway rather than require every subsidiary number. This is a short meeting report, not exhaustive document extraction. Distinguish presented material from meeting commitments.`,
+        `Act as a meeting editor. Choose the few essential whole-meeting topics, outcomes, blockers and next steps in these original facts, guided by the template. Output JSON {"topics":[{"text":"brief takeaway or unresolved issue, target 100 characters, hard maximum 500 characters per topic","sourceIndices":[0,1]}],"detailIndices":[2]}. Account for each fact index in this batch exactly once, either inside ONE topic or detailIndices. Group related facts, do not turn every fact into a topic. Keep decisions distinct from alternatives. Do not merge commitments with different or uncertain speakers, scope or timing. All explicit todo/decision facts must be in topics. Screen configurations, file trees, per-row measurements, and supporting technical implementation suggestions usually belong in detailIndices unless they change the meeting's result or next steps. A topic may reference several supporting facts, but its description should convey the essential takeaway rather than require every subsidiary number. This is a short meeting report, not exhaustive document extraction. Distinguish presented material from meeting commitments.`,
         { context, facts: group },
         (value) => {
           const result = agendaSchema.parse(value);
@@ -346,7 +377,7 @@ export async function synthesizeMinutes(
         },
       );
       agenda.push(...agendaSchema.parse(value).topics);
-    }
+    });
     let notes: { text: string; sourceIndices: number[] }[] = facts.map((f) => ({
       ...f,
       sourceIndices: [f.index],
@@ -366,7 +397,7 @@ export async function synthesizeMinutes(
         throw new Error("全场提炼未能在预算内归并，请提高上下文预算");
       const groups = batches(notes, inputBudget, bytes);
       const reduced: typeof notes = [];
-      for (const [i, group] of groups.entries()) {
+      await runBatches(groups, async (group, i) => {
         job.step = `归并全场议题 ${i + 1}/${groups.length}`;
         save();
         const allowed = group.flatMap((n) => n.sourceIndices);
@@ -386,7 +417,7 @@ export async function synthesizeMinutes(
           },
         );
         reduced.push(...outlineSchema.parse(value).notes);
-      }
+      });
       if (bytes(reduced) >= bytes(notes))
         throw new Error("全场议题归并未收敛，请提高上下文预算");
       notes = reduced;
@@ -479,6 +510,7 @@ export async function synthesizeMinutes(
 
     let value = await compose();
     let overviewOnly = false;
+    let addedSource: number | undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
       content = checkDraft(value);
       const points = minutesPoints(content);
@@ -490,14 +522,21 @@ export async function synthesizeMinutes(
       // not merely against intermediate model summaries.
       const reviewInputs = (
         overviewOnly ? points.slice(0, content.overview.length) : points
-      ).map(({ point, headings }, index) => ({
-        index,
-        text: point.text,
-        headings,
-        facts: original(point.sourceIndices),
-      }));
+      ).flatMap(({ point, headings }, index) =>
+        addedSource !== undefined && !point.sourceIndices.includes(addedSource)
+          ? []
+          : [
+              {
+                index,
+                text: point.text,
+                headings,
+                facts: original(point.sourceIndices),
+              },
+            ],
+      );
+      addedSource = undefined;
       const reviewGroups = batches(reviewInputs, inputBudget, bytes);
-      for (const [i, proposed] of reviewGroups.entries()) {
+      await runBatches(reviewGroups, async (proposed, i) => {
         job.step = `核对纪要依据 ${i + 1}/${reviewGroups.length}`;
         save();
         const schema = z.object({
@@ -526,13 +565,13 @@ export async function synthesizeMinutes(
         errors.push(
           ...schema.parse(review).reviews.filter((r) => !r.supported),
         );
-      }
+      });
       const coverageGroups = batches(
         facts,
         Math.max(800, inputBudget - bytes(content)),
         bytes,
       );
-      for (const [i, group] of coverageGroups.entries()) {
+      await runBatches(coverageGroups, async (group, i) => {
         job.step = `检查全场内容覆盖 ${i + 1}/${coverageGroups.length}`;
         save();
         const schema = z.object({
@@ -572,7 +611,7 @@ export async function synthesizeMinutes(
           },
         );
         errors.push(...schema.parse(review).missing);
-      }
+      });
       if (!errors.length) break;
       // Rejected drafts are not checkpoints. A user retry must be able to obtain
       // a new draft instead of replaying an immutable failed semantic verdict.
@@ -586,6 +625,62 @@ export async function synthesizeMinutes(
         (e) => "index" in e && e.index < content.overview.length,
       );
       if (!overviewOnly) {
+        // A single uncited omission can be appended without touching approved
+        // points or their headings. Always recheck coverage of the whole draft.
+        const issue = errors[0];
+        if (
+          attempt === 0 &&
+          errors.length === 1 &&
+          "sourceIndex" in issue &&
+          snapshot.template.id !== "weekly" &&
+          !points.some((p) => p.point.sourceIndices.includes(issue.sourceIndex))
+        ) {
+          const index = issue.sourceIndex;
+          job.step = "补充遗漏的纪要要点";
+          save();
+          const addition = z
+            .object({
+              sectionIndex: z
+                .number()
+                .int()
+                .min(0)
+                .max(content.sections.length - 1),
+              text: MinutesPointSchema.shape.text,
+            })
+            .strict()
+            .nullable();
+          const append = (response: unknown) => {
+            const { addition: item } = z
+              .object({ addition })
+              .strict()
+              .parse(response);
+            if (!item) return;
+            const draft = structuredClone(content);
+            draft.sections[item.sectionIndex].items.push({
+              text: item.text,
+              sourceIndices: [index],
+            });
+            // A valid response can still violate heading rules or exceed the
+            // draft budget. Discard the edit and let composition reorganize it.
+            try {
+              return checkDraft(draft);
+            } catch {
+              return;
+            }
+          };
+          const patch = await call(
+            "supplement",
+            'Add just the missing takeaway using ONLY this fact. Choose an existing top-level section by zero-based sectionIndex. Return JSON {"addition":{"sectionIndex":0,"text":"one concise point"}}. Return {"addition":null} if no heading fits or the existing wording must change.',
+            { context, minutes: content, issue, fact: facts[index] },
+            append,
+          );
+          const amended = append(patch);
+          if (amended) {
+            value = amended;
+            addedSource = index;
+            continue;
+          }
+        }
         value = await compose({
           previousOutput: value,
           issues: errors,

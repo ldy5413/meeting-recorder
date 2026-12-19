@@ -116,7 +116,41 @@ export const visualGenerationRules = visualRules.replace(
   "画面引用使用 {frameId,sourceId}，转录引用使用 {segmentId,sourceId}，只选择该来源 evidenceSources 中的 id，不输出 quote，禁止混用音画编号。",
 );
 
-/** At most two images per review. Include adjacent speech, including page-turn boundaries. */
+/** Merge adjacent observations without changing the original speech windows.
+ * Keep the same prefix on retry if the service needed single-image review. */
+export function groupForReview(
+  singles: { segments: Segment[]; frames: VisualFrame[] }[],
+  limit: number,
+  singleImageFrom = Infinity,
+) {
+  const result: typeof singles = [];
+  for (const group of singles) {
+    const previous = result.at(-1);
+    const frame = group.frames[0];
+    if (
+      previous &&
+      result.length <= singleImageFrom &&
+      previous.frames.length < 4 &&
+      frame.start - previous.frames[0].start <= 90 &&
+      !previous.frames.some((f) => f.id === frame.id)
+    ) {
+      const frames = [...previous.frames, frame];
+      const segments = [...new Set([...previous.segments, ...group.segments])];
+      // Leave room for source IDs, repeated parameter quotes, claims and review.
+      if (
+        new TextEncoder().encode(JSON.stringify({ frames, segments })).length <=
+        limit
+      ) {
+        result[result.length - 1] = { frames, segments };
+        continue;
+      }
+    }
+    result.push(group);
+  }
+  return result;
+}
+
+/** Include adjacent speech, including page-turn boundaries. */
 export function visualGroups(
   segments: Segment[],
   frames: VisualFrame[],

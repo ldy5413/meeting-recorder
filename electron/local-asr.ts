@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { availableParallelism } from "node:os";
 import { z } from "zod";
 import { SegmentSchema, type Segment } from "../shared/types";
 import { mediaCommand } from "./video";
@@ -138,7 +139,14 @@ export class LocalAsr implements LocalAsrRunner {
           segments: request.segments,
           speakers: request.speakers,
           expected_speakers: request.expectedSpeakers,
-          threads: 4,
+          // Leave capacity for FFmpeg during combined analysis. Only the Chinese
+          // transcription path has been benchmarked with the larger thread pool.
+          threads:
+            request.language === "zh" &&
+            request.task === "transcribe" &&
+            availableParallelism() >= 12
+              ? 6
+              : 4,
         }),
         "utf8",
       );

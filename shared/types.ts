@@ -242,6 +242,7 @@ export interface Job {
   useVisuals?: boolean;
   visualSnapshot?: { revision: number; frames: VisualFrame[] };
   visualConfig?: { baseUrl: string; model: string };
+  singleImageFrom?: number;
   status: "queued" | "running" | "failed" | "complete" | "cancelled";
   step: string;
   error: string | null;
@@ -262,7 +263,7 @@ export const SettingsSchema = z.object({
   asrUrl: z.string().url(),
   baseUrl: z.string().url(),
   model: z.string().max(200),
-  contextBudget: z.number().int().min(4096).max(200000),
+  contextBudget: z.number().int().min(4096).max(262144),
   maxOutputTokens: z.number().int().min(1024).max(32768).optional(),
   thinkingMode: z.enum(["default", "disabled", "enabled"]).optional(),
   consent: z.boolean(),
@@ -440,6 +441,7 @@ export const RequestSchema = z.discriminatedUnion("op", [
     kind: z.enum([
       "transcribe",
       "transcribeLocal",
+      "transcribeAndAnalyze",
       "analyze",
       "speakers",
       "visuals",

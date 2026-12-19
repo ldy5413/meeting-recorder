@@ -190,7 +190,8 @@ test("weekly retry preserves verified batches, checks person attribution and mer
   let generations = 0,
     organizations = 0,
     chapterReviews = 0;
-  let rejectWrongPerson = true;
+  let rejectWrongPerson = true,
+    interruptSecond = true;
   const server = createServer(async (request, response) => {
     try {
       let body = "";
@@ -217,6 +218,11 @@ test("weekly retry preserves verified batches, checks person attribution and mer
         }
       } else if (data.claims) {
         organizations++;
+        if (interruptSecond && chapterReviews === 2) {
+          interruptSecond = false;
+          response.writeHead(503).end("interrupted");
+          return;
+        }
         assert.deepEqual(data.allowedPeople, [
           "__unconfirmed__",
           "张三",
@@ -300,8 +306,19 @@ test("weekly retry preserves verified batches, checks person attribution and mer
       originalGenerations = generations;
     service.retry(job.id);
     await wait();
+    const interrupted = store.get<Job>("jobs", job.id);
+    assert.match(interrupted.error!, /503/);
+    const batchCount = Number(interrupted.step.split("/").at(-1));
+    assert.ok(batchCount > 1);
+    service.retry(job.id);
+    await wait();
     const done = store.get<Job>("jobs", job.id);
     assert.equal(done.status, "complete", done.error ?? "");
+    assert.equal(
+      chapterReviews,
+      batchCount + 1,
+      "only the rejected first review may repeat",
+    );
     assert.deepEqual(done.checkpoint, checkpoint);
     assert.equal(generations, originalGenerations);
     assert.ok(

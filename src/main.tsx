@@ -330,6 +330,14 @@ function App() {
     !!meeting?.video ||
     (meeting?.mediaType !== "audio" &&
       /\.(mp4|webm)$/i.test(meeting?.audio ?? ""));
+  const canTranscribeAndAnalyze = !!(
+    meeting?.video?.hasAudio &&
+    meeting.audio &&
+    meeting.status === "ready" &&
+    !meeting.segments.length &&
+    state?.settings.asrMode === "local" &&
+    state.asrModels
+  );
   const meetingBusy =
     busy ||
     !!meeting?.deletedAt ||
@@ -904,6 +912,7 @@ function App() {
                     disabled={
                       meetingBusy ||
                       (!meeting.segments.length &&
+                        !canTranscribeAndAnalyze &&
                         meeting.video?.hasAudio !== false)
                     }
                     onClick={() => {
@@ -911,7 +920,9 @@ function App() {
                       setModal("analyze");
                     }}
                   >
-                    {t("✧ 生成分析")}
+                    {canTranscribeAndAnalyze
+                      ? t("转录并分析")
+                      : t("✧ 生成分析")}
                   </button>
                   <button
                     onClick={() =>
@@ -1531,7 +1542,11 @@ function App() {
               <>
                 <h2>{t("生成分析")}</h2>
                 <p className="dialog-description">
-                  {t("选择适合本次会议的模板，生成一份新的分析。")}
+                  {canTranscribeAndAnalyze
+                    ? t(
+                        "将在本机转录并自动分析。勾选关键画面后，转录期间就会向分析服务发送截图。",
+                      )
+                    : t("选择适合本次会议的模板，生成一份新的分析。")}
                 </p>
                 {meeting.video && (
                   <>
@@ -1569,14 +1584,20 @@ function App() {
                     await run({
                       op: "job.start",
                       id: meeting.id,
-                      kind: "analyze",
+                      kind: canTranscribeAndAnalyze
+                        ? "transcribeAndAnalyze"
+                        : "analyze",
                       useVisuals: !!meeting.video && useVisuals,
                     });
                     chooseAnalysis("");
                     setModal(null);
                     setTab("analysis");
                   }}
-                  submitLabel={t("保存并生成分析")}
+                  submitLabel={
+                    canTranscribeAndAnalyze
+                      ? t("转录并分析")
+                      : t("保存并生成分析")
+                  }
                   analysisOnly
                 />
               </>
@@ -2634,7 +2655,7 @@ function SettingsPanel({
                     name="budget"
                     type="number"
                     min={4096}
-                    max={200000}
+                    max={262144}
                     defaultValue={state.settings.contextBudget}
                   />
                 </label>
@@ -2648,7 +2669,7 @@ function SettingsPanel({
                     min={1024}
                     max={32768}
                     required
-                    defaultValue={state.settings.maxOutputTokens ?? 16384}
+                    defaultValue={state.settings.maxOutputTokens ?? 32768}
                   />
                   <small id="max-output-help">
                     {t(
@@ -2681,7 +2702,11 @@ function SettingsPanel({
                     defaultValue={state.settings.visionModel ?? ""}
                     placeholder={t("同一分析服务中支持图片的模型")}
                   />
-                  <small>{t("关键画面识别和原图核对使用此模型。")}</small>
+                  <small>
+                    {t(
+                      "Qwen 识别画面时优先关闭思考。选择“跟随服务设置”时，Qwen 提取事实和组织章节的首次请求也会尝试关闭思考。审核和纪要仍使用上方设置。",
+                    )}
+                  </small>
                 </label>
               </div>
             </section>

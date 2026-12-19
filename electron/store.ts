@@ -252,6 +252,7 @@ export class Store {
     segments: Meeting["segments"],
     speakers: Meeting["speakers"],
     raw?: string,
+    analysisJob?: Job,
   ) {
     this.activeMeeting(id);
     z.array(SegmentSchema).parse(segments);
@@ -267,8 +268,13 @@ export class Store {
     );
     if (segments.some((s) => foreign.has(s.id)))
       throw new Error("片段 ID 与其他会议冲突");
-    return this.transaction(() => {
-      m.version++;
+    m.version++;
+    const checkpoint = analysisJob && {
+      ...analysisJob,
+      version: m.version,
+      transcription: undefined,
+    };
+    this.transaction(() => {
       m.segments = segments;
       m.speakers = speakers;
       this.db
@@ -283,8 +289,11 @@ export class Store {
       const insert = this.db.prepare("INSERT INTO segments_fts VALUES (?,?,?)");
       for (const s of segments) insert.run(s.id, id, s.text);
       this.put("meetings", m);
-      return m;
+      if (checkpoint) this.put("jobs", checkpoint);
     });
+    // A failed commit must leave the running job on the previous version for retry.
+    if (analysisJob) Object.assign(analysisJob, checkpoint);
+    return m;
   }
   recover() {
     for (const m of this.all<Meeting>("meetings"))

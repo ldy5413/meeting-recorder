@@ -5,6 +5,7 @@ import {
   dialog,
   session,
   desktopCapturer,
+  nativeImage,
   protocol,
   safeStorage,
   powerMonitor,
@@ -118,7 +119,8 @@ const defaults: Settings = {
   asrUrl: "http://127.0.0.1:8765",
   baseUrl: "https://api.example.com/v1",
   model: "",
-  contextBudget: 32768,
+  contextBudget: 200000 + 32768,
+  maxOutputTokens: 32768,
   consent: false,
 };
 function settings(): Settings {
@@ -232,6 +234,12 @@ function openStore() {
       join(library(), "work"),
       asrModels,
     ),
+    (picture) => {
+      const image = nativeImage.createFromDataURL(picture);
+      const size = image.getSize();
+      if (image.isEmpty() || size.width * size.height > 2560 * 1440) return;
+      return { ...size, pixels: image.toBitmap() };
+    },
   );
 }
 function idle() {
@@ -815,7 +823,11 @@ app.whenReady().then(async () => {
             break;
           }
           case "job.start":
-            if (r.kind === "transcribeLocal" && process.platform !== "win32")
+            if (
+              (r.kind === "transcribeLocal" ||
+                r.kind === "transcribeAndAnalyze") &&
+              process.platform !== "win32"
+            )
               throw new Error("本地转写目前仅支持 Windows");
             noActiveMeetingJob(r.id);
             value = services.start(
@@ -837,6 +849,7 @@ app.whenReady().then(async () => {
               frame.excluded = r.excluded;
               if (!r.excluded && !frame.text) {
                 // Give an automatically excluded, empty observation another look.
+                frame.needsRecognition = true;
                 delete frame.model;
                 delete frame.contentType;
               }
