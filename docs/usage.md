@@ -100,7 +100,7 @@ npm run dist:win
 npm run dist:mac
 ```
 
-Windows 安装包默认输出至 `release/Meeting Recorder Setup 0.2.5.exe`，包含独立推理程序和 FFmpeg，模型在安装后下载；Mac 配置生成 ARM64 DMG，转录服务仍独立部署。GitLab 普通分支流水线执行验证和源码构建，推送版本标签后才生成 Windows 安装包并创建 Release。GitHub 仅作为下游镜像，Actions 已停用。实际结果以对应流水线为准。无签名证书的本地包供个人试用，正式签名／公证留待后续。
+推送版本标签后，GitLab Release 提供 Windows x64 安装包和 macOS 14.2+ Apple Silicon 的 ARM64 DMG。Windows 安装包包含独立推理程序和 FFmpeg，模型在安装后下载。Mac 使用外部转录服务，媒体处理需另行提供 FFmpeg 和 FFprobe。DMG 中的应用使用临时签名，未经 Apple 公证，首次打开可能被系统拦截。GitHub 仅作为下游镜像，Actions 已停用。
 
 若 Windows 构建时 Electron 解包目录被占用，已验证可使用本机已下载的 Electron 分发：
 

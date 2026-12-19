@@ -17,11 +17,13 @@ python -m pytest service -q
 
 使用 `npm run format` 和 `python -m ruff format service scripts` 统一格式。桌面运行环境可追加 `npm run test:e2e`。API 环境没有 PyTorch/VibeVoice 时会明确跳过缓存张量测试。
 
-GitLab 的 `.gitlab-ci.yml` 在 Linux 容器执行格式、核心测试、前端构建和 Python API 测试，需要支持容器的 Runner。桌面测试任务安装 FFmpeg，以运行合成录像的实际解码、截图和音轨测试。推送版本标签（如 `v0.1.3`）后，Windows Runner 会编译安装包并创建对应 GitLab Release；普通分支推送执行验证和源码构建。已移除停用的 GitHub Actions 工作流。CI 不读取真实会议，也不连接模型服务。
+GitLab 的 `.gitlab-ci.yml` 在 Linux 容器执行格式、核心测试、前端构建和 Python API 测试，需要支持容器的 Runner。桌面测试任务安装 FFmpeg，以运行合成录像的实际解码、截图和音轨测试。推送版本标签后，Windows Runner 创建 GitLab Release，带有 `macos`、`arm64` 标签的 Apple Silicon Shell Runner 并行构建 DMG，校验镜像、应用版本、架构和临时签名。两端产物上传成功后，`macos_publish` 再将 DMG 链接追加到同一 Release。普通分支推送执行验证和源码构建。已移除停用的 GitHub Actions 工作流。CI 不读取真实会议，也不连接模型服务。
 
 按用户确认的 [项目协作约定](../AGENTS.md)，向代理说“推送”默认包括提交源码、推送交付分支及对应版本标签，并检查安装包与 Release，无需再次确认。当前版本已发布且有新改动时默认递增补丁版本，同时更新 `package.json` 和 `package-lock.json`；明确要求只推源码时除外。该约定通过推送标签使用现有 CI 发布流程。
 
 Electron 44 的 npm 包需要显式执行 `node node_modules/electron/install.js` 安装运行库；开发与打包脚本已加入该步骤。重建已有标签时，先确认原标签的 `desktop` 和 `transcription` 验证成功，再在当前构建配置上触发带 `REBUILD_RELEASE_TAG` 与 `REBUILD_RELEASE_SHA`（完整 40 位提交 SHA）的流水线。该路径复用原验证结果，重新执行 Windows 测试、构建及资源检查；构建前检出并核对原标签源码，不移动标签，也不覆盖下游标签。只适用于尚未生成 Release 的构建环境修复，应用代码变更须走新版本。
+
+仅补发已有 Release 的 Mac 安装包时，在包含最新 CI 配置的分支启动流水线，同时指定 `MAC_RELEASE_TAG`（如 `v0.2.12`）和 `MAC_RELEASE_SHA`（原标签对应的完整提交 SHA）。事先确认标签验证已通过且尚无 Mac 资产。此流程只运行 Mac 打包与发布，不移动原标签或覆盖 Windows 下载。Runner 需提供 ARM64 Node.js、npm、FFmpeg 及 Xcode 命令行工具；缺少 FFprobe 时，CI 临时下载并核对固定版本的 SHA-512，仅供测试。
 
 ## GitHub 下游
 

@@ -13,6 +13,8 @@ github_mirror:
   variables:
     GIT_DEPTH: "0"
   rules:
+    - if: $REBUILD_RELEASE_TAG || $MAC_RELEASE_TAG
+      when: never
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PROJECT_PATH == "ldy/meeting-recorder"'
   script:
     - bash scripts/sync-github.sh
@@ -22,7 +24,7 @@ desktop:
   image: node:24-bookworm
   rules:
     # Rebuilds package an unchanged tag whose verify jobs have already passed.
-    - if: $REBUILD_RELEASE_TAG
+    - if: $REBUILD_RELEASE_TAG || $MAC_RELEASE_TAG
       when: never
     - when: on_success
   script:
@@ -38,7 +40,7 @@ transcription:
   stage: verify
   image: python:3.12-slim
   rules:
-    - if: $REBUILD_RELEASE_TAG
+    - if: $REBUILD_RELEASE_TAG || $MAC_RELEASE_TAG
       when: never
     - when: on_success
   script:
@@ -127,3 +129,81 @@ windows_release:
     paths:
       - release/meeting-recorder-windows-x64-*.exe
     expire_in: never
+
+.mac_release:
+  tags: [macos, arm64]
+  rules:
+    - if: $REBUILD_RELEASE_TAG
+      when: never
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ || ($CI_COMMIT_BRANCH && $MAC_RELEASE_TAG && $MAC_RELEASE_SHA)'
+  before_script:
+    - export PATH="/opt/homebrew/opt/node@24/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+    - node --version
+
+macos_package:
+  extends: .mac_release
+  stage: release
+  script:
+    - |
+      set -euo pipefail
+      test "$(uname -s)" = Darwin && test "$(uname -m)" = arm64 || exit 1
+      tag="${CI_COMMIT_TAG:-${MAC_RELEASE_TAG:-}}"
+      if [ -z "${CI_COMMIT_TAG:-}" ]; then
+        [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$MAC_RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 1
+        git fetch --no-tags origin "refs/tags/$tag"
+        test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$MAC_RELEASE_SHA"
+        git checkout --detach "$MAC_RELEASE_SHA"
+      fi
+      test "v$(node -p "require('./package.json').version")" = "$tag"
+      npm ci
+      # Some runners have only ffmpeg. Keep the pinned probe out of the app bundle.
+      "${FFMPEG:-ffmpeg}" -version
+      if ! command -v "${FFPROBE:-ffprobe}" >/dev/null; then
+        probe_dir=$(mktemp -d "$CI_PROJECT_DIR/.probe.XXXXXX")
+        curl -fsSL --retry 2 'https://registry.npmjs.org/@ffprobe-installer/darwin-arm64/-/darwin-arm64-5.0.1.tgz' -o "$probe_dir/probe.tgz"
+        test "$(openssl dgst -sha512 -binary "$probe_dir/probe.tgz" | openssl base64 -A)" = 'vwNCNjokH8hfkbl6m95zICHwkSzhEvDC3GVBcUp5HX8+4wsX10SP3B+bGur7XUzTIZ4cQpgJmEIAx6TUwRepMg=='
+        tar -xzf "$probe_dir/probe.tgz" -C "$probe_dir" package/ffprobe
+        export FFPROBE="$probe_dir/package/ffprobe"
+        chmod +x "$FFPROBE"
+      fi
+      "${FFPROBE:-ffprobe}" -version
+      npm test
+      npm run dist:mac -- --publish never --config.mac.identity=- --config.mac.hardenedRuntime=false
+      set -- release/*.dmg
+      test "$#" -eq 1 && test -s "$1" || exit 1
+      dmg="meeting-recorder-macos-arm64-${tag//./-}.dmg"
+      mv "$1" "release/$dmg"
+      hdiutil verify "release/$dmg"
+      mount_dir=$(mktemp -d)
+      hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "release/$dmg"
+      trap 'hdiutil detach "$mount_dir"' EXIT
+      app="$mount_dir/Meeting Recorder.app"
+      test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "${tag#v}"
+      lipo -verify_arch arm64 "$app/Contents/MacOS/Meeting Recorder"
+      codesign --verify --deep --strict --verbose=2 "$app"
+      shasum -a 256 "release/$dmg"
+      printf 'MAC_JOB_ID=%s\nMAC_TAG=%s\nMAC_COMMIT=%s\nMAC_DMG=%s\n' "$CI_JOB_ID" "$tag" "$(git rev-parse HEAD)" "$dmg" > mac-release.env
+  artifacts:
+    name: "meeting-recorder-macos-arm64-$CI_PIPELINE_ID"
+    paths:
+      - release/meeting-recorder-macos-arm64-*.dmg
+    reports:
+      dotenv: mac-release.env
+    expire_in: never
+
+# Run after Windows creates the release and the DMG artifact is available.
+macos_publish:
+  extends: .mac_release
+  stage: publish
+  dependencies: [macos_package]
+  script:
+    - |
+      set -euo pipefail
+      test -s "release/$MAC_DMG"
+      api="$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases/$MAC_TAG"
+      url="$CI_PROJECT_URL/-/jobs/$MAC_JOB_ID/artifacts/raw/release/$MAC_DMG"
+      curl --fail --silent --show-error --header "JOB-TOKEN: $CI_JOB_TOKEN" "$api" |
+        node -e 'const r = JSON.parse(require("fs").readFileSync(0)); if (r.commit.id !== process.env.MAC_COMMIT) throw Error("Release commit mismatch")'
+      curl --fail --silent --show-error --header "JOB-TOKEN: $CI_JOB_TOKEN" \
+        --form-string "name=macOS Apple Silicon (ARM64) DMG" --form-string "url=$url" \
+        --form-string "link_type=package" "$api/assets/links"

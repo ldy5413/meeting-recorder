@@ -59,11 +59,11 @@ Windows runs Chinese and English transcription locally on the CPU. Download the 
 
 ## Get started
 
-| Platform                        | Status                                                                                                                                                                        |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Windows 11 x64**              | Primary distribution. Includes the transcription runtime and FFmpeg; supports local transcription and screen recording.                                                       |
-| **macOS 14.2+ · Apple Silicon** | Source execution and ARM64 DMG build configuration available. Uses an external transcription service; full device acceptance testing and in-app screen recording are pending. |
-| **Linux**                       | Used for CI and the optional Python service. The desktop app has not been validated.                                                                                          |
+| Platform                        | Status                                                                                                                                                           |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Windows 11 x64**              | Primary distribution. Includes the transcription runtime and FFmpeg; supports local transcription and screen recording.                                          |
+| **macOS 14.2+ · Apple Silicon** | ARM64 DMG with an ad hoc signature, not notarized by Apple. Uses an external transcription service; in-app screen recording and full device testing are pending. |
+| **Linux**                       | Used for CI and the optional Python service. The desktop app has not been validated.                                                                             |
 
 Installers are built and published through [GitLab Releases](https://gitlab.lingduyu.top/ldy/meeting-recorder/-/releases). **The upstream project is currently private, so downloads require GitLab access.** GitHub is a source mirror without separate releases. If you only have GitHub access, follow the source instructions below.
 
