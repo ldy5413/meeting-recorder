@@ -121,6 +121,95 @@ test("end recording delivers a transcript and verified minutes without a manual 
   }
 });
 
+test("an incomplete synthesis displays checked body points separately from excluded actions and official history", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "brief-ui-"));
+  const store = new Store(join(directory, "library", "library.sqlite"));
+  const { id } = store.createMeeting("精简版交互测试", null);
+  const segment = {
+    id: randomUUID(),
+    start: 0,
+    end: 2,
+    speaker: "speaker-1",
+    text: "讨论环境配置。安排验证。",
+  };
+  const meeting = store.saveTranscript(id, 0, [segment], {});
+  const claim = {
+    text: "讨论环境配置",
+    owner: null,
+    due: null,
+    targetId: null,
+    change: "new" as const,
+    evidence: [{ segmentId: segment.id, quote: segment.text }],
+  };
+  const analysis: Analysis = {
+    id: randomUUID(),
+    version: meeting.version,
+    created: new Date().toISOString(),
+    raw: "[]",
+    editedNotes: null,
+    claims: [
+      { ...claim, kind: "topic" },
+      { ...claim, text: "安排验证", kind: "todo" },
+    ],
+  };
+  meeting.analyses.push(analysis);
+  store.put("meetings", meeting);
+  const job = {
+    id: randomUUID(),
+    meetingId: id,
+    sourceAnalysisId: analysis.id,
+    kind: "synthesize",
+    version: meeting.version,
+    created: analysis.created,
+    status: "failed",
+    step: "检查全场内容覆盖 1/1",
+    error: "待补充",
+    brief: {
+      items: [
+        {
+          headings: ["项目进展"],
+          point: { text: "已核对的环境配置", sourceIndices: [0] },
+        },
+      ],
+      rejected: 1,
+      missing: [1],
+    },
+  };
+  store.put("jobs", job);
+  store.close();
+  const app = await electron.launch({
+    args: [".", "--lang=zh-CN"],
+    env: { ...process.env, MEETING_DATA_DIR: directory },
+  });
+  try {
+    const page = await app.firstWindow();
+    await page.locator(".meeting-row").click();
+    await expect(
+      page.getByRole("heading", { name: "精简版纪要", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("已核对的环境配置", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("未纳入精简版的决策和待办")).toBeVisible();
+    await page.getByText("待核对的原始引文（非纪要结论）").click();
+    await expect(page.locator(".basic-minutes blockquote").first()).toHaveText(
+      segment.text,
+    );
+    await expect(
+      page.getByRole("button", { name: "导出纪要 Markdown" }),
+    ).toHaveCount(0);
+    await page
+      .locator(".basic-minutes > details > summary")
+      .filter({ hasText: "基础版纪要" })
+      .click();
+    await expect(
+      page.getByText("安排验证", { exact: true }).last(),
+    ).toBeVisible();
+  } finally {
+    await app.close();
+  }
+});
+
 test("minutes default view, retry, template regeneration, evidence, history and short export", async () => {
   const directory = mkdtempSync(join(tmpdir(), "minutes-ui-"));
   let failures = 3;
@@ -471,7 +560,9 @@ test("re-analyzing a legacy mixed recording creates current minutes and preserve
       return state.meetings.find((m: Meeting) => m.id === id).analyses;
     }, meeting.id);
     expect(saved).toHaveLength(2);
-    expect(saved[0]).toEqual(old);
+    // state omits analyses[].raw; the old report is otherwise unchanged.
+    const { raw, ...oldReport } = old;
+    expect(saved[0]).toEqual(oldReport);
     expect(saved[1].minutes).toHaveLength(1);
     const versions = page.getByLabel("分析版本", { exact: true });
     await expect(versions).toHaveValue(saved[1].id);

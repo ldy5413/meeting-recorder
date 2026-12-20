@@ -22,6 +22,7 @@ import {
   type Evidence,
   type VisualFrame,
   type VisualParameter,
+  type JobView,
 } from "../shared/types";
 function calendarDate(value: string) {
   const d = new Date(value);
@@ -79,6 +80,28 @@ export class Store {
       .prepare(`SELECT data FROM ${table}`)
       .all()
       .map((r) => JSON.parse(r.data as string));
+  }
+  // Both SQLite counters are local to a connection and reset on restore.
+  private readonly connectionId = randomUUID();
+  revision() {
+    const { local, external } = this.db
+      .prepare(
+        "SELECT total_changes() AS local, data_version AS external FROM pragma_data_version",
+      )
+      .get()!;
+    return `${this.connectionId}:${local}:${external}`;
+  }
+  /** Meetings without raw model output, which the renderer requests on demand. */
+  meetingViews(): Meeting[] {
+    const meetings = this.all<Meeting>("meetings");
+    for (const m of meetings) for (const a of m.analyses) delete a.raw;
+    return meetings;
+  }
+  /** Jobs without the payloads that only resuming or auditing a job needs. */
+  jobViews(): JobView[] {
+    return this.all<Job>("jobs").map(
+      ({ snapshot, checkpoint, visualSnapshot, ...job }) => job,
+    );
   }
   get<T>(table: "meetings" | "projects" | "jobs" | "records", id: string): T {
     const r = this.db.prepare(`SELECT data FROM ${table} WHERE id=?`).get(id);

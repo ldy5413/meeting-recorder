@@ -135,9 +135,11 @@ test("generate titles for the selected analysis, cancel, retry, edit and apply",
     const state = await page.evaluate(() =>
       window.meeting.invoke({ op: "state" }),
     );
+    // state omits analyses[].raw; the stored meeting is otherwise unchanged.
     expect(state.meetings.find((m: Meeting) => m.id === meeting.id)).toEqual({
       ...meeting,
       title,
+      analyses: meeting.analyses.map(({ raw, ...analysis }) => analysis),
     });
     expect(state.meetings.find((m: Meeting) => m.id === empty.id)).toEqual(
       empty,

@@ -10,7 +10,7 @@ import type {
   Request,
 } from "../shared/types";
 import { analysisIsStale } from "../shared/minutes";
-import { basicMinutes } from "../shared/basic-minutes";
+import { basicMinutes, checkedBrief } from "../shared/basic-minutes";
 import { labelsFor } from "../shared/language";
 import { contextOf } from "../shared/analysis";
 import { t, templateName, languageName, uiLocale } from "./i18n";
@@ -83,6 +83,7 @@ export function MinutesPanel({
     );
   const stale = analysisIsStale(meeting, analysis);
   const basic = basicMinutes(meeting, analysis);
+  const brief = checkedBrief(meeting, analysis, jobs);
   const evidence = (indices: number[]) => (
     <details className="minutes-evidence">
       <summary>
@@ -177,36 +178,75 @@ export function MinutesPanel({
         </>
       ) : basic.length ? (
         <div className="basic-minutes">
-          <h3>{t("基础版纪要")}</h3>
-          <p className="muted">
-            {t(
-              "按已审核的详细分析分类整理，共 {p0} 条。展开依据可查看原文或画面。",
-              { p0: analysis.claims.length },
-            )}
-          </p>
-          {basic.map(({ kind, indices }) => (
-            <BasicSection
-              key={kind}
-              title={labelsFor(analysis.language)[kind]}
-              indices={indices}
-              render={(i) => {
-                const claim = analysis.claims[i];
-                return (
-                  <li key={i}>
-                    <p>{claim.text}</p>
-                    {claim.kind === "todo" && (
-                      <p className="muted">
-                        {t("负责人：")}
-                        {claim.owner || t("未明确")}　{t("截止：")}
-                        {claim.due || t("未明确")}
-                      </p>
-                    )}
-                    {evidence([i])}
-                  </li>
-                );
-              }}
-            />
-          ))}
+          {brief && (
+            <>
+              <h3>{t("精简版纪要")}</h3>
+              <p className="muted">
+                {t(
+                  "仅展示已核对的正文。未通过依据核对 {p0} 条，待补充 {p1} 项。",
+                  { p0: brief.rejected, p1: brief.missing.length },
+                )}
+              </p>
+              {brief.items.map(({ headings, point: entry }, i) => (
+                <section className="minutes-section" key={i}>
+                  <h4>{headings.join(" / ")}</h4>
+                  <ul>{point(entry, i)}</ul>
+                </section>
+              ))}
+              {!!brief.pending.length && (
+                <>
+                  <h4>{t("未纳入精简版的决策和待办")}</h4>
+                  {evidence(brief.pending)}
+                </>
+              )}
+              {!!brief.references.length && (
+                <details>
+                  <summary>{t("待核对的原始引文（非纪要结论）")}</summary>
+                  {brief.references.map((i) => (
+                    <section key={i}>
+                      <h4>{t("依据 {p0}", { p0: i + 1 })}</h4>
+                      {analysis.claims[i].evidence.map((e, n) => (
+                        <blockquote key={n}>{e.quote}</blockquote>
+                      ))}
+                      {evidence([i])}
+                    </section>
+                  ))}
+                </details>
+              )}
+            </>
+          )}
+          <details open={!brief}>
+            <summary>{t("基础版纪要")}</summary>
+            <p className="muted">
+              {t(
+                "按已审核的详细分析分类整理，共 {p0} 条。展开依据可查看原文或画面。",
+                { p0: analysis.claims.length },
+              )}
+            </p>
+            {basic.map(({ kind, indices }) => (
+              <BasicSection
+                key={kind}
+                title={labelsFor(analysis.language)[kind]}
+                indices={indices}
+                render={(i) => {
+                  const claim = analysis.claims[i];
+                  return (
+                    <li key={i}>
+                      <p>{claim.text}</p>
+                      {claim.kind === "todo" && (
+                        <p className="muted">
+                          {t("负责人：")}
+                          {claim.owner || t("未明确")}　{t("截止：")}
+                          {claim.due || t("未明确")}
+                        </p>
+                      )}
+                      {evidence([i])}
+                    </li>
+                  );
+                }}
+              />
+            ))}
+          </details>
         </div>
       ) : (
         <div className="minutes-empty">

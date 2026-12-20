@@ -1,5 +1,5 @@
 import { localizeMessage, t } from "./i18n";
-import { hasBasicMinutes } from "../shared/basic-minutes";
+import { checkedBrief, hasBasicMinutes } from "../shared/basic-minutes";
 import { currentMinutes } from "../shared/minutes";
 import type { Job, Meeting, State } from "../shared/types";
 
@@ -38,6 +38,8 @@ export function meetingStatus(meeting: Meeting, jobs: State["jobs"]) {
       tone: "pending",
     };
   if (currentMinutes(meeting)) return { text: t("已有纪要"), tone: "ready" };
+  if (checkedBrief(meeting, meeting.analyses.at(-1), tasks))
+    return { text: t("精简版纪要"), tone: "ready" };
   if (hasBasicMinutes(meeting, meeting.analyses.at(-1)))
     return { text: t("基础版纪要"), tone: "ready" };
   if (meeting.status === "interrupted")
@@ -89,6 +91,8 @@ export function jobFailureHint(meeting: Meeting, job: Job) {
     return localizeMessage(error);
   if (job.kind === "synthesize") {
     const source = meeting.analyses.find((a) => a.id === job.sourceAnalysisId);
+    if (checkedBrief(meeting, source, [job]))
+      return t("精简版纪要可用，完整提炼尚未通过。");
     if (hasBasicMinutes(meeting, source))
       return t("基础版纪要可用，可重试提炼。");
     if (source?.minutes?.length) return t("已有纪要仍可查看，可重试提炼。");

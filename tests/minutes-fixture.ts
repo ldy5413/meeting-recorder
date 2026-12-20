@@ -6,11 +6,19 @@ export function minutesFixture(data: any) {
     value = {
       topics: [
         {
+          kind: "topic",
           text: "Synthetic meeting priorities",
           sourceIndices: data.facts.map((f: any) => f.index),
         },
       ],
       detailIndices: [],
+    };
+  } else if (data.minutesTask === "priorities") {
+    value = {
+      groups: data.topics
+        .filter((t: any) => !t.locked)
+        .map((t: any) => ({ text: t.text, topicIds: [t.id] })),
+      detailIds: [],
     };
   } else if (data.minutesTask === "compose") {
     const facts = data.notes;
@@ -37,7 +45,7 @@ export function minutesFixture(data: any) {
               { title: "后续待办", items: facts.map(point), children: [] },
             ],
           };
-  } else if (data.minutesTask === "support")
+  } else if (data.minutesTask === "support" || data.minutesTask === "links")
     value = {
       reviews: data.proposed.map((p: any) => ({
         index: p.index,
@@ -46,6 +54,7 @@ export function minutesFixture(data: any) {
       })),
     };
   else if (data.minutesTask === "coverage") value = { missing: [] };
+  else if (data.minutesTask === "importance") value = { optionalIndices: [] };
   else throw new Error("Unsupported synthetic minutes stage");
   return { value, raw: JSON.stringify(value) };
 }

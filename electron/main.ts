@@ -473,6 +473,20 @@ app.whenReady().then(async () => {
     },
     { useSystemPicker: true },
   );
+  // Use the same file snapshots for the renderer and its revision.
+  const stateInputs = () => {
+    const models =
+      process.platform === "win32" ? asrModels.snapshot() : undefined;
+    const prefs = settings();
+    const revision = JSON.stringify([
+      store.revision(),
+      models,
+      prefs,
+      existsSync(join(app.getPath("userData"), "key.encrypted")),
+      existsSync(join(app.getPath("userData"), "asrKey.encrypted")),
+    ]);
+    return { models, prefs, revision };
+  };
   const dispatch = async (input: unknown) => {
     try {
       const r = RequestSchema.parse(input);
@@ -503,25 +517,41 @@ app.whenReady().then(async () => {
         )
           store.activeMeeting(r.id);
         switch (r.op) {
-          case "state":
+          case "state": {
+            const { models, prefs, revision } = stateInputs();
             value = {
               supportsCallDetection: process.platform === "win32",
-              asrModels:
-                process.platform === "win32" ? asrModels.snapshot() : undefined,
+              asrModels: models,
               appVersion: app.getVersion(),
               systemLocale: app.getLocale(),
-              meetings: store.all("meetings"),
+              meetings: store.meetingViews(),
               projects: store.all("projects"),
               records: store.all("records"),
-              jobs: store.all("jobs"),
+              jobs: store.jobViews(),
               templates: store.templates(),
               settings: {
-                ...settings(),
+                ...prefs,
                 hasKey: !!secret("key"),
                 hasAsrKey: !!secret("asrKey"),
               },
+              revision,
             };
             break;
+          }
+          case "state.changed":
+            value = r.revision !== stateInputs().revision;
+            break;
+          case "job.get":
+            value = store.get<Job>("jobs", r.id);
+            break;
+          case "analysis.raw": {
+            const raw = store
+              .get<Meeting>("meetings", r.id)
+              .analyses.find((a) => a.id === r.analysisId)?.raw;
+            if (raw === undefined) throw new Error("分析不存在");
+            value = raw;
+            break;
+          }
           case "asr.models.download":
             if (process.platform !== "win32")
               throw new Error("本地转写目前仅支持 Windows");

@@ -267,17 +267,30 @@ function App() {
   } | null>(null);
   const player = useRef<HTMLAudioElement | HTMLVideoElement>(null),
     modalOpener = useRef<HTMLElement | null>(null);
+  const held = useRef("");
   const refresh = async () => {
     const generation = ++refreshGeneration.current;
     const s = (await api.invoke({ op: "state" })) as State;
     if (generation === refreshGeneration.current) {
+      held.current = s.revision;
       setUiLanguage(s.settings.uiLanguage, s.systemLocale);
       setState(s);
     }
   };
   useEffect(() => {
     void refresh().catch((e) => setError(e.message));
-    const timer = setInterval(() => void refresh().catch(() => {}), 2500);
+    // State grows with the library; reload it only when the main process
+    // reports a change since the revision this window holds.
+    const timer = setInterval(
+      () =>
+        void api
+          .invoke({ op: "state.changed", revision: held.current })
+          .then((changed: boolean) => {
+            if (changed) return refresh();
+          })
+          .catch(() => {}),
+      2500,
+    );
     return () => clearInterval(timer);
   }, []);
   const recording = useRecording(api, state, refresh, setError, setNotice);
@@ -2436,13 +2449,45 @@ function AnalysisPanel({
               {t("保存人工纪要")}
             </button>
           </details>
-          <details>
-            <summary>{t("原始模型输出")}</summary>
-            <pre>{a.raw}</pre>
-          </details>
+          <RawOutput key={a.id} meetingId={meeting.id} analysisId={a.id} />
         </>
       )}
     </div>
+  );
+}
+function RawOutput({
+  meetingId,
+  analysisId,
+}: {
+  meetingId: string;
+  analysisId: string;
+}) {
+  const [raw, setRaw] = useState<string>();
+  const [error, setError] = useState("");
+  const loading = useRef(false);
+  return (
+    <details
+      onToggle={async (event) => {
+        // Raw model output can be megabytes; fetch it when the reader opens it.
+        if (!event.currentTarget.open || raw !== undefined || loading.current)
+          return;
+        loading.current = true;
+        setError("");
+        try {
+          setRaw(
+            await api.invoke({ op: "analysis.raw", id: meetingId, analysisId }),
+          );
+        } catch (e) {
+          setError((e as Error).message);
+        } finally {
+          loading.current = false;
+        }
+      }}
+    >
+      <summary>{t("原始模型输出")}</summary>
+      {error && <p role="alert">{localizeMessage(error)}</p>}
+      <pre>{raw}</pre>
+    </details>
   );
 }
 function SettingsPanel({

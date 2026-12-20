@@ -407,3 +407,73 @@ test("failed model output does not persist analysis or official records", async 
   assert.equal(store.all("records").length, 0);
   store.close();
 });
+test("renderer views omit audit payloads and the revision follows every write", () => {
+  const { store, meeting } = fixture();
+  try {
+    const created = new Date().toISOString();
+    meeting.analyses.push({
+      id: randomUUID(),
+      created,
+      version: 0,
+      raw: '{"claims":[]}',
+      editedNotes: null,
+      claims: [],
+    });
+    store.put("meetings", meeting);
+    const job: Job = {
+      id: randomUUID(),
+      meetingId: meeting.id,
+      kind: "analyze",
+      status: "complete",
+      step: "完成",
+      error: null,
+      remoteId: null,
+      version: 0,
+      created,
+      snapshot: store.snapshot(meeting),
+      checkpoint: ['{"claims":[]}'],
+      visualSnapshot: { revision: 1, frames: [] },
+    };
+    store.put("jobs", job);
+    const revision = store.revision();
+    const { snapshot, checkpoint, visualSnapshot, ...light } = job;
+    assert.deepEqual(store.jobViews(), [light]);
+    assert.equal("raw" in store.meetingViews()[0].analyses[0], false);
+    // Views are reads; the database keeps everything for on-demand requests.
+    assert.equal(store.revision(), revision);
+    assert.equal(
+      store.get<Meeting>("meetings", meeting.id).analyses[0].raw,
+      '{"claims":[]}',
+    );
+    assert.equal(
+      store.get<Job>("jobs", job.id).checkpoint?.[0],
+      '{"claims":[]}',
+    );
+    assert.ok(snapshot && checkpoint && visualSnapshot);
+    store.saveTemplate("周报", "模板也属于界面状态");
+    assert.notEqual(store.revision(), revision);
+  } finally {
+    store.close();
+  }
+});
+test("the renderer detects other writers and a reopened library", () => {
+  const { store } = fixture();
+  const other = new Store(store.path);
+  try {
+    const revision = store.revision();
+    other.createProject("另一连接写入");
+    assert.notEqual(store.revision(), revision);
+  } finally {
+    other.close();
+    store.close();
+  }
+  const first = new Store(store.path);
+  const beforeRestore = first.revision();
+  first.close();
+  const reopened = new Store(store.path);
+  try {
+    assert.notEqual(reopened.revision(), beforeRestore);
+  } finally {
+    reopened.close();
+  }
+});

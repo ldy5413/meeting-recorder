@@ -1,5 +1,38 @@
 import { analysisIsStale } from "./minutes";
-import type { Analysis, Claim, Meeting } from "./types";
+import {
+  BriefSchema,
+  type Analysis,
+  type Claim,
+  type Job,
+  type Meeting,
+} from "./types";
+
+export function checkedBrief(
+  meeting: Meeting,
+  analysis: Analysis | undefined,
+  jobs: Job[],
+) {
+  if (!analysis || !hasBasicMinutes(meeting, analysis)) return;
+  const job = jobs.findLast(
+    (j) =>
+      j.kind === "synthesize" &&
+      j.meetingId === meeting.id &&
+      j.version === meeting.version &&
+      j.sourceAnalysisId === analysis.id,
+  );
+  if (job?.status !== "failed" || !job.brief) return;
+  const parsed = BriefSchema.safeParse(job.brief);
+  if (!parsed.success) return;
+  const { items, missing, rejected, rejectedSources = [] } = parsed.data;
+  const references = [...new Set([...missing, ...rejectedSources])];
+  const covered = new Set(items.flatMap((item) => item.point.sourceIndices));
+  if ([...covered, ...references].some((i) => i >= analysis.claims.length))
+    return;
+  const pending = analysis.claims.flatMap((c, i) =>
+    !covered.has(i) && (c.kind === "decision" || c.kind === "todo") ? [i] : [],
+  );
+  return { items, rejected, missing, pending, references };
+}
 
 export function hasBasicMinutes(meeting: Meeting, analysis?: Analysis) {
   return (

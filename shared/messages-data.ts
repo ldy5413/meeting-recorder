@@ -116,6 +116,7 @@ export const messages = {
   生成全场纪要: "Generate meeting minutes",
   报告阅读方式: "Report view",
   "归并全场议题 {p0}/{p1}": "Combining meeting topics {p0}/{p1}",
+  筛选全场核心议题: "Selecting key topics across the meeting",
   按模板提炼全场纪要: "Writing meeting minutes with the template",
   修订全场总览: "Revising the meeting overview",
   修订未通过依据核对的纪要条目:
@@ -890,6 +891,15 @@ export const messages = {
   任务已取消: "Task cancelled",
   已有纪要: "Notes available",
   基础版纪要: "Basic minutes",
+  精简版纪要: "Condensed minutes",
+  "精简版纪要可用，完整提炼尚未通过。":
+    "Condensed minutes are available. Full review is incomplete.",
+  "仅展示已核对的正文。未通过依据核对 {p0} 条，待补充 {p1} 项。":
+    "Only checked body points are shown. {p0} points failed review and {p1} sources still need coverage.",
+  未纳入精简版的决策和待办:
+    "Decisions and actions not in the condensed minutes",
+  "待核对的原始引文（非纪要结论）": "Quotes awaiting review (not conclusions)",
+  "依据 {p0}": "Source {p0}",
   正在提炼纪要: "Refining minutes",
   录制已保存: "Recording saved",
   结束并生成纪要: "Stop and generate minutes",

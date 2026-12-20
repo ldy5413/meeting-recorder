@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { checkEvidence, validateClaims } from "../electron/store";
-import type { State } from "../shared/types";
+import type { Job, State } from "../shared/types";
 import { request as httpRequest } from "node:http";
 const [reportDirectory, id] = process.argv.slice(2);
 if (!reportDirectory || !id)
@@ -75,9 +75,10 @@ while (true) {
   if (!["queued", "running"].includes(j.status)) break;
   await new Promise((r) => setTimeout(r, 3000));
 }
+// state omits a finished job's audit payloads; read the complete job.
 const m = state.meetings.find((m) => m.id === id)!,
   a = m.analyses.at(-1),
-  j = state.jobs.find((j) => j.id === job.id)!;
+  j = (await request({ op: "job.get", id: job.id })) as Job;
 if (a)
   validateClaims(
     a.claims,

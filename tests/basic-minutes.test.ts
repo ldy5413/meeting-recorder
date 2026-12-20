@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { basicMinutes } from "../shared/basic-minutes";
+import { basicMinutes, checkedBrief } from "../shared/basic-minutes";
 import {
   jobFailureHint,
   meetingStatus,
@@ -113,6 +113,37 @@ test("retries show the latest actionable state while technical failures leave ba
   const active: Job = { ...job, status: "running", error: null };
   assert.deepEqual(visibleJobs(meeting, [active, finished]), [active]);
   assert.deepEqual(visibleJobs(meeting, [finished, job]), [job]);
+});
+
+test("a checked brief shows unresolved actions separately and never overrides a formal version", () => {
+  const { meeting, job, analysis } = fixture();
+  job.brief = {
+    items: [
+      { headings: ["决定"], point: { text: "保留接口", sourceIndices: [4] } },
+    ],
+    rejected: 1,
+    rejectedSources: [2, 5],
+    missing: [2],
+  };
+  assert.deepEqual(checkedBrief(meeting, analysis, [job])?.references, [2, 5]);
+  assert.deepEqual(checkedBrief(meeting, analysis, [job])?.pending, [1, 3]);
+  assert.equal(meetingStatus(meeting, [job]).text, "精简版纪要");
+  assert.equal(
+    checkedBrief(meeting, analysis, [{ ...job, status: "cancelled" }]),
+    undefined,
+  );
+  assert.equal(
+    checkedBrief(meeting, analysis, [{ ...job, sourceAnalysisId: "old" }]),
+    undefined,
+  );
+  assert.equal(
+    checkedBrief({ ...meeting, version: 2 }, analysis, [job]),
+    undefined,
+  );
+  analysis.minutes = [
+    { id: "official" } as NonNullable<Analysis["minutes"]>[number],
+  ];
+  assert.equal(checkedBrief(meeting, analysis, [job]), undefined);
 });
 
 test("stale or empty analyses never yield basic minutes, and a failed update preserves official minutes", () => {

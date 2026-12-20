@@ -128,7 +128,8 @@ export interface Analysis {
   id: string;
   version: number;
   created: string;
-  raw: string;
+  // Stored with the analysis and sent only through analysis.raw.
+  raw?: string;
   claims: Claim[];
   editedNotes: string | null;
   recordVersions?: Record<string, number>;
@@ -226,10 +227,26 @@ export interface RecordItem {
     text: string;
   }[];
 }
+export const BriefSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        headings: z.array(z.string().max(160)).min(1).max(3),
+        point: MinutesPointSchema,
+      }),
+    )
+    .min(1)
+    .max(80),
+  rejected: z.number().int().nonnegative(),
+  rejectedSources: z.array(z.number().int().nonnegative()).optional(),
+  missing: z.array(z.number().int().nonnegative()),
+});
 export interface Job {
   resume?: { services: string; projectId: string | null };
   connectionRetries?: number;
   modelRepairs?: number;
+  // A failed synthesis can still offer individually checked excerpts. Never a formal version.
+  brief?: z.infer<typeof BriefSchema>;
   transcription?: { mode: "local" | "remote"; language: "zh" | "en" };
   language?: ResolvedLanguage;
   stepMessage?: Message;
@@ -258,6 +275,8 @@ export interface Job {
   analysisPipeline?: number;
   recordVersions?: Record<string, number>;
 }
+/** A job as sent to the renderer; job.get returns the stored job in full. */
+export type JobView = Omit<Job, "snapshot" | "checkpoint" | "visualSnapshot">;
 export const SettingsSchema = z.object({
   recordingGuard: GuardSettingsSchema.optional(),
   asrMode: z.enum(["local", "remote"]).optional(),
@@ -298,8 +317,10 @@ export interface State {
   meetings: Meeting[];
   projects: Project[];
   records: RecordItem[];
-  jobs: Job[];
+  jobs: JobView[];
   settings: Settings & { hasKey: boolean; hasAsrKey: boolean };
+  // Identifies this snapshot; state.changed compares it with the current one.
+  revision: string;
 }
 export interface Answer {
   text: string;
@@ -347,6 +368,11 @@ export const RequestSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("template.delete"), id: Id }),
   z.object({ op: z.literal("evidence.resolve"), evidence: EvidenceSchema }),
   z.object({ op: z.literal("state") }),
+  z.object({
+    op: z.literal("state.changed"),
+    revision: z.string(),
+  }),
+  z.object({ op: z.literal("job.get"), id: Id }),
   z.object({
     op: z.literal("project.create"),
     name: z.string().trim().min(1).max(200),
@@ -432,6 +458,7 @@ export const RequestSchema = z.discriminatedUnion("op", [
     speakers: z.record(z.string(), z.string().max(200)),
   }),
   z.object({ op: z.literal("transcript.import"), id: Id }),
+  z.object({ op: z.literal("analysis.raw"), id: Id, analysisId: Id }),
   z.object({
     op: z.literal("analysis.notes"),
     id: Id,

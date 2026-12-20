@@ -167,6 +167,8 @@ for (const id of analysisOrder) {
     if (!["queued", "running"].includes(current.status)) break;
     await new Promise((r) => setTimeout(r, 3000));
   }
+  // state omits a finished job's audit payloads; read the complete job.
+  current = await request({ op: "job.get", id: job.id });
   const m = state.meetings.find((m) => m.id === id)!,
     analysis = m.analyses.at(-1);
   if (analysis)
