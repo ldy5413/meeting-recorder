@@ -16,6 +16,18 @@
 
 「设置与备份 → 服务与权限」默认采用内置本地转写。外部转录服务仍可显式选择；历史远程任务继续绑定原任务的方式，任务卡会说明本地或外部。选择外部转录时仍需要原来的数据发送授权，本地转写无需该授权。旧设置中的 LLM 地址、密钥及授权保留。
 
+## 全天环境音频自动转写
+
+全天记录设置中可开启环境音频自动转写。它只处理 VAD 标记为 `speech` 的环境音频片段，使用独立的 `ambient_transcripts` 数据表保存 `queued/running/complete/failed/cancelled` 状态、片段时间、机器文本和错误信息；不会写入正式会议的 `Meeting.segments`，也不会自动上传原始音频。环境转写在工作台中显示为“机器转写 · 未核对”，每日总结使用时必须明确标记为未核对线索。
+
+任务按片段串行运行，应用重启会把未完成任务恢复为队列状态；失败的片段可以从工作台重试。环境模式不做说话人分离，以避免为全天短片段重复执行高内存的 diarization。
+
+## GPU 加速现状
+
+当前安装包的 sherpa-onnx 1.13.8 worker 是 CPU 构建，环境转写的“自动”模式会安全回退到 CPU。不能只把 ONNX Runtime 的 `provider` 字符串改成 `cuda`：Windows CUDA/DirectML 需要带对应 Execution Provider 的专用运行库，CUDA 还依赖匹配的 NVIDIA 驱动和 DLL；现有构建脚本明确排除了独立 `onnxruntime` 包，也没有把 CUDA 或 DirectML DLL 打进安装包。
+
+已查阅的上游资料显示，sherpa-onnx 的 Windows CUDA 路线要求专门构建，标准 Windows wheel 不能假设包含 CUDA；ONNX Runtime DirectML provider 虽覆盖更多 Windows GPU，但同样必须使用带 DirectML provider 的运行时。后续若接入 GPU，需要先用同一份公开 10 秒音频做 CPU/GPU/自动三路探针，验证模型加载、文本一致性、耗时、峰值内存和退出码，再把可用 provider 暴露给用户。当前 UI 因此只提供“自动（当前安装包回退 CPU）”和“仅 CPU”，不会伪造 GPU 已启用。
+
 ## 模型与定位
 
 推理由 sherpa-onnx 1.13.8 在 CPU 上运行。中文转写在可用逻辑处理器至少为 12 个时使用 6 线程，其余情况（包括英文转写和单独修复说话人）使用 4 线程。Silero VAD 找语音片段，Pyannote 分割与 CAM++ 声纹结合已有的整场说话人归并逻辑；未知或重叠声音保留待确认，不计为确定人数。说话人修复仍保留原文、ID、时间和已确认姓名约束，支持人数提示。

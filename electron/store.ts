@@ -7,6 +7,18 @@ import { builtinTemplates, contextOf } from "../shared/analysis";
 import { frameEvidenceText } from "../shared/visual";
 import { isAnonymousSpeakerLabel } from "../shared/speakers";
 import type {
+  AmbientCandidate,
+  AmbientClip,
+  AmbientDailySummary,
+  AmbientEvent,
+  AmbientFrame,
+  AmbientSession,
+  AmbientSettings,
+  AmbientTranscript,
+  AmbientTimelineData,
+  AmbientTimelineBlock,
+} from "../shared/ambient";
+import type {
   AnalysisTemplate,
   MeetingContext,
   AnalysisSnapshot,
@@ -27,6 +39,14 @@ import {
 function calendarDate(value: string) {
   const d = new Date(value);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export function localDayBounds(date: string) {
+  const start = new Date(`${date}T00:00:00`);
+  if (Number.isNaN(start.getTime())) throw new Error("日期无效");
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  return [start.toISOString(), end.toISOString()] as const;
 }
 
 export function checkEvidence(
@@ -68,6 +88,25 @@ export class Store {
    CREATE TABLE IF NOT EXISTS meetings(id TEXT PRIMARY KEY,data TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,data TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS ambient_sessions(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS ambient_candidates(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS ambient_daily_summaries(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS ambient_clips(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS ambient_frames(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS ambient_events(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS ambient_transcripts(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+   CREATE INDEX IF NOT EXISTS ambient_events_session_time ON ambient_events(json_extract(data, '$.sessionId'),json_extract(data, '$.at'));
+   CREATE INDEX IF NOT EXISTS ambient_clips_session ON ambient_clips(json_extract(data, '$.sessionId'),json_extract(data, '$.file'));
+   CREATE INDEX IF NOT EXISTS ambient_frames_session ON ambient_frames(json_extract(data, '$.sessionId'),json_extract(data, '$.file'));
+   CREATE INDEX IF NOT EXISTS ambient_transcripts_session ON ambient_transcripts(json_extract(data, '$.sessionId'));
+   CREATE INDEX IF NOT EXISTS ambient_clips_started_at ON ambient_clips(json_extract(data, '$.startedAt'));
+   CREATE INDEX IF NOT EXISTS ambient_frames_captured_at ON ambient_frames(json_extract(data, '$.capturedAt'));
+   CREATE INDEX IF NOT EXISTS ambient_events_at ON ambient_events(json_extract(data, '$.at'));
+   CREATE INDEX IF NOT EXISTS ambient_candidates_started_at ON ambient_candidates(json_extract(data, '$.startedAt'));
+   CREATE INDEX IF NOT EXISTS ambient_summaries_date ON ambient_daily_summaries(json_extract(data, '$.date'));
+   CREATE INDEX IF NOT EXISTS ambient_transcripts_started_at ON ambient_transcripts(json_extract(data, '$.startedAt'));
+   CREATE INDEX IF NOT EXISTS ambient_transcripts_clip_id ON ambient_transcripts(json_extract(data, '$.clipId'));
+   CREATE INDEX IF NOT EXISTS meetings_occurred_at ON meetings(coalesce(json_extract(data, '$.occurredAt'), json_extract(data, '$.created')));
    CREATE TABLE IF NOT EXISTS versions(meeting_id TEXT,version INTEGER,data TEXT NOT NULL,raw TEXT,PRIMARY KEY(meeting_id,version));
    CREATE TABLE IF NOT EXISTS accepted(key TEXT PRIMARY KEY);
    CREATE VIRTUAL TABLE IF NOT EXISTS segments_fts USING fts5(id UNINDEXED,meeting_id UNINDEXED,text,tokenize='trigram');`);
@@ -117,6 +156,364 @@ export class Store {
         `INSERT INTO ${table}(id,data) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`,
       )
       .run(value.id, JSON.stringify(value));
+  }
+  private ambientAll<T>(
+    table:
+      | "ambient_sessions"
+      | "ambient_candidates"
+      | "ambient_daily_summaries"
+      | "ambient_clips"
+      | "ambient_frames"
+      | "ambient_events"
+      | "ambient_transcripts",
+    sessionId?: string,
+    file?: string,
+  ) {
+    const where = sessionId
+      ? ` WHERE json_extract(data,'$.sessionId')=?${file ? " AND json_extract(data,'$.file')=?" : ""} ORDER BY rowid`
+      : "";
+    return this.db
+      .prepare(`SELECT data FROM ${table}${where}`)
+      .all(...(sessionId ? (file ? [sessionId, file] : [sessionId]) : []))
+      .map((r) => JSON.parse(r.data as string) as T);
+  }
+  private ambientOnDate<T>(
+    table:
+      | "ambient_candidates"
+      | "ambient_daily_summaries"
+      | "ambient_clips"
+      | "ambient_frames"
+      | "ambient_events"
+      | "ambient_transcripts",
+    field: "startedAt" | "date" | "capturedAt" | "at",
+    date: string,
+  ) {
+    if (field === "date")
+      return this.db
+        .prepare(
+          `SELECT data FROM ${table} WHERE json_extract(data, '$.date')=?`,
+        )
+        .all(date)
+        .map((r) => JSON.parse(r.data as string) as T);
+    const [start, end] = localDayBounds(date);
+    return this.db
+      .prepare(
+        `SELECT data FROM ${table} WHERE json_extract(data, '$.${field}')>=? AND json_extract(data, '$.${field}')<?`,
+      )
+      .all(start, end)
+      .map((r) => JSON.parse(r.data as string) as T);
+  }
+  private queryMeetingsOnDate(date: string) {
+    const [start, end] = localDayBounds(date);
+    return this.db
+      .prepare(
+        `SELECT data FROM meetings WHERE coalesce(json_extract(data, '$.occurredAt'), json_extract(data, '$.created'))>=? AND coalesce(json_extract(data, '$.occurredAt'), json_extract(data, '$.created'))<?`,
+      )
+      .all(start, end)
+      .map((row) => JSON.parse(row.data as string) as Meeting)
+      .filter((meeting) => !meeting.deletedAt);
+  }
+  private ambientPut(
+    table:
+      | "ambient_sessions"
+      | "ambient_candidates"
+      | "ambient_daily_summaries"
+      | "ambient_clips"
+      | "ambient_frames"
+      | "ambient_events"
+      | "ambient_transcripts",
+    value: { id: string },
+  ) {
+    this.db
+      .prepare(
+        `INSERT INTO ${table}(id,data) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`,
+      )
+      .run(value.id, JSON.stringify(value));
+  }
+  ambientSession(id: string) {
+    const row = this.db
+      .prepare("SELECT data FROM ambient_sessions WHERE id=?")
+      .get(id);
+    if (!row) throw new Error("全天记录会话不存在");
+    return JSON.parse(row.data as string) as AmbientSession;
+  }
+  activeAmbientSession() {
+    return this.ambientAll<AmbientSession>("ambient_sessions").find(
+      (session) => session.status === "active",
+    );
+  }
+  putAmbientCandidate(candidate: AmbientCandidate) {
+    this.ambientPut("ambient_candidates", candidate);
+  }
+  ambientCandidate(id: string) {
+    const row = this.db
+      .prepare("SELECT data FROM ambient_candidates WHERE id=?")
+      .get(id);
+    if (!row) throw new Error("会议候选不存在");
+    return JSON.parse(row.data as string) as AmbientCandidate;
+  }
+  ambientCandidates(sessionId?: string) {
+    return this.ambientAll<AmbientCandidate>("ambient_candidates").filter(
+      (candidate) => !sessionId || candidate.sessionId === sessionId,
+    );
+  }
+  putAmbientDailySummary(summary: AmbientDailySummary) {
+    this.ambientPut("ambient_daily_summaries", summary);
+  }
+  putAmbientTranscript(transcript: AmbientTranscript) {
+    this.ambientPut("ambient_transcripts", transcript);
+  }
+  ambientTranscriptForClip(clipId: string) {
+    const row = this.db
+      .prepare(
+        "SELECT data FROM ambient_transcripts WHERE json_extract(data,'$.clipId')=?",
+      )
+      .get(clipId);
+    return row
+      ? (JSON.parse(row.data as string) as AmbientTranscript)
+      : undefined;
+  }
+  ambientTranscripts(sessionId?: string, status?: AmbientTranscript["status"]) {
+    return this.ambientAll<AmbientTranscript>(
+      "ambient_transcripts",
+      sessionId,
+    ).filter((transcript) => !status || transcript.status === status);
+  }
+  ambientTranscriptsOnDate(date: string) {
+    return this.ambientOnDate<AmbientTranscript>(
+      "ambient_transcripts",
+      "startedAt",
+      date,
+    );
+  }
+  ambientDailySummary(date: string) {
+    return this.ambientOnDate<AmbientDailySummary>(
+      "ambient_daily_summaries",
+      "date",
+      date,
+    )[0];
+  }
+  ambientTimeline(date: string, now = Date.now()): AmbientTimelineData {
+    const [start, end] = localDayBounds(date);
+    const clips = this.ambientClipsOnDate(date);
+    // One ambient recorder produces sequential clips. Only the last prior clip can straddle midnight.
+    const priorClip = this.db
+      .prepare(
+        `SELECT data FROM ambient_clips WHERE json_extract(data,'$.startedAt')<? ORDER BY json_extract(data,'$.startedAt') DESC LIMIT 1`,
+      )
+      .get(start);
+    if (priorClip) {
+      const clip = JSON.parse(priorClip.data as string) as AmbientClip;
+      if (clip.endedAt > start) clips.unshift({ ...clip, startedAt: start });
+    }
+    for (const clip of clips) if (clip.endedAt > end) clip.endedAt = end;
+    const frames = this.ambientFramesOnDate(date);
+    const events = this.ambientEventsOnDate(date);
+    const candidates = this.ambientCandidatesOnDate(date);
+    const transcripts = new Map(
+      this.ambientTranscriptsOnDate(date).map((t) => [t.clipId, t]),
+    );
+    const meetings = this.meetingsOnDate(date);
+    // Carry open pauses across midnight, but never across sessions or sleep.
+    const until = new Map<string, string>();
+    for (const row of this.db
+      .prepare(
+        `SELECT id, data FROM ambient_sessions WHERE json_extract(data,'$.startedAt')<? AND coalesce(json_extract(data,'$.endedAt'),?)>?`,
+      )
+      .all(end, new Date(now).toISOString(), start)) {
+      const session = JSON.parse(row.data as string) as AmbientSession;
+      const boundary = session.endedAt ?? new Date(now).toISOString();
+      until.set(session.id, boundary < end ? boundary : end);
+      if (session.startedAt >= start) continue;
+      const prior = this.db
+        .prepare(
+          `SELECT data FROM ambient_events WHERE json_extract(data,'$.sessionId')=? AND json_extract(data,'$.at')<? AND json_extract(data,'$.kind')!='error' ORDER BY json_extract(data,'$.at') DESC LIMIT 1`,
+        )
+        .get(session.id, start);
+      if (prior) {
+        const last = JSON.parse(prior.data as string) as AmbientEvent;
+        if (last.kind !== "resume" && last.kind !== "included")
+          events.unshift({ ...last, at: start });
+      }
+    }
+    const eventEnds = new Map<string, string>();
+    for (const event of [...events].reverse()) {
+      if (event.kind === "error") continue;
+      const stop = until.get(event.sessionId);
+      if (stop && event.kind !== "resume" && event.kind !== "included")
+        eventEnds.set(event.id, stop);
+      until.set(event.sessionId, event.at);
+    }
+    const order = (kind: AmbientTimelineBlock["kind"]) =>
+      kind === "event" ? 0 : kind === "meeting" || kind === "candidate" ? 1 : 2;
+    const blocks: AmbientTimelineBlock[] = [
+      ...clips.map((audio) => ({
+        id: audio.id,
+        kind: "audio" as const,
+        startedAt: audio.startedAt,
+        endedAt: audio.endedAt,
+        title: "音频片段",
+        detail: `${audio.vad} · ${audio.bytes} bytes`,
+        audio,
+        transcript: transcripts.get(audio.id),
+      })),
+      ...frames.map((frame) => ({
+        id: frame.id,
+        kind: "screenshot" as const,
+        startedAt: frame.capturedAt,
+        endedAt: null,
+        title: frame.displayName,
+        detail: `${frame.width}×${frame.height}`,
+        frame,
+      })),
+      ...events.map((event) => ({
+        id: event.id,
+        kind: "event" as const,
+        startedAt: event.at,
+        endedAt: eventEnds.get(event.id) ?? null,
+        title: event.kind,
+        detail: event.detail ?? "",
+        event,
+      })),
+      ...candidates.map((candidate) => ({
+        id: candidate.id,
+        kind: "candidate" as const,
+        startedAt: candidate.startedAt,
+        endedAt: candidate.status === "candidate" ? null : candidate.endedAt,
+        title: "会议候选",
+        detail: candidate.signals.join(", "),
+        candidate,
+        ...(candidate.meetingId ? { meetingId: candidate.meetingId } : {}),
+      })),
+      ...meetings
+        .filter((meeting) => meeting.ambientSource)
+        .map((meeting) => ({
+          id: meeting.id,
+          kind: "meeting" as const,
+          startedAt:
+            meeting.ambientSource!.bufferStart < start
+              ? start
+              : meeting.ambientSource!.bufferStart,
+          endedAt: meeting.ambientSource!.bufferEnd,
+          title: meeting.title,
+          detail: "已提升为会议",
+          meetingId: meeting.id,
+        })),
+    ].sort(
+      (a, b) =>
+        a.startedAt.localeCompare(b.startedAt) || order(a.kind) - order(b.kind),
+    );
+    const intervalSeconds = (start: string, end: string | null) =>
+      end ? Math.max(0, (Date.parse(end) - Date.parse(start)) / 1000) : 0;
+    const pauseSeconds = (excludedOnly: boolean) =>
+      events.reduce(
+        (total, event) =>
+          excludedOnly && event.kind !== "excluded"
+            ? total
+            : total +
+              intervalSeconds(event.at, eventEnds.get(event.id) ?? null),
+        0,
+      );
+    return {
+      date,
+      overview: {
+        workSeconds: clips
+          .filter(
+            (c) =>
+              c.activity && (c.activity.call || c.activity.idleSeconds < 60),
+          )
+          .reduce(
+            (total, clip) =>
+              total + intervalSeconds(clip.startedAt, clip.endedAt),
+            0,
+          ),
+        capturedSeconds: clips.reduce(
+          (total, clip) =>
+            total + intervalSeconds(clip.startedAt, clip.endedAt),
+          0,
+        ),
+        audioClipCount: clips.length,
+        screenshotCount: frames.length,
+        meetingCount: meetings.filter((meeting) => meeting.ambientSource)
+          .length,
+        bytes: clips.reduce((total, clip) => total + clip.bytes, 0),
+        pausedSeconds: pauseSeconds(false),
+        excludedSeconds: pauseSeconds(true),
+      },
+      blocks,
+      summary: this.ambientDailySummary(date),
+    };
+  }
+  createAmbientSession(settings: AmbientSettings) {
+    const session: AmbientSession = {
+      id: randomUUID(),
+      startedAt: new Date().toISOString(),
+      endedAt: null,
+      status: "active",
+      settings,
+    };
+    this.ambientPut("ambient_sessions", session);
+    return session;
+  }
+  finishAmbientSession(id: string, interrupted = false) {
+    const session = this.ambientSession(id);
+    session.endedAt = new Date().toISOString();
+    session.status = interrupted ? "interrupted" : "complete";
+    this.ambientPut("ambient_sessions", session);
+    return session;
+  }
+  putAmbientClip(clip: AmbientClip) {
+    this.ambientPut("ambient_clips", clip);
+  }
+  updateAmbientClipVad(id: string, vad: AmbientClip["vad"]) {
+    const row = this.db
+      .prepare("SELECT data FROM ambient_clips WHERE id=?")
+      .get(id);
+    if (!row) return undefined;
+    const clip = JSON.parse(row.data as string) as AmbientClip;
+    clip.vad = vad;
+    this.ambientPut("ambient_clips", clip);
+    return clip;
+  }
+  ambientClips(sessionId?: string, file?: string) {
+    return this.ambientAll<AmbientClip>("ambient_clips", sessionId, file);
+  }
+  ambientClipsOnDate(date: string) {
+    return this.ambientOnDate<AmbientClip>("ambient_clips", "startedAt", date);
+  }
+  putAmbientFrame(frame: AmbientFrame) {
+    this.ambientPut("ambient_frames", frame);
+  }
+  ambientFrames(sessionId?: string, file?: string) {
+    return this.ambientAll<AmbientFrame>("ambient_frames", sessionId, file);
+  }
+  ambientFramesOnDate(date: string) {
+    return this.ambientOnDate<AmbientFrame>(
+      "ambient_frames",
+      "capturedAt",
+      date,
+    );
+  }
+  putAmbientEvent(event: AmbientEvent) {
+    this.ambientPut("ambient_events", event);
+  }
+  ambientEvents(sessionId?: string) {
+    return this.ambientAll<AmbientEvent>("ambient_events").filter(
+      (event) => !sessionId || event.sessionId === sessionId,
+    );
+  }
+  ambientEventsOnDate(date: string) {
+    return this.ambientOnDate<AmbientEvent>("ambient_events", "at", date);
+  }
+  ambientCandidatesOnDate(date: string) {
+    return this.ambientOnDate<AmbientCandidate>(
+      "ambient_candidates",
+      "startedAt",
+      date,
+    );
+  }
+  meetingsOnDate(date: string) {
+    return this.queryMeetingsOnDate(date);
   }
   transaction<T>(fn: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
@@ -318,6 +715,23 @@ export class Store {
     // A failed commit must leave the running job on the previous version for retry.
     if (analysisJob) Object.assign(analysisJob, checkpoint);
     return m;
+  }
+  recoverAmbientSessions() {
+    const interrupted = this.ambientAll<AmbientSession>(
+      "ambient_sessions",
+    ).filter((session) => session.status === "active");
+    for (const session of interrupted) {
+      session.status = "interrupted";
+      session.endedAt = new Date().toISOString();
+      this.ambientPut("ambient_sessions", session);
+    }
+    for (const candidate of this.ambientCandidates())
+      if (candidate.status === "candidate") {
+        candidate.status = "interrupted";
+        candidate.endedAt ??= new Date().toISOString();
+        this.ambientPut("ambient_candidates", candidate);
+      }
+    return interrupted;
   }
   recover() {
     const interrupted: Job[] = [];

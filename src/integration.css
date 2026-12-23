@@ -889,6 +889,338 @@ pre {
   border: 0;
   background: transparent;
 }
+.ambient-workspace {
+  --local: #257de0;
+  --call: #f47230;
+  --changes: #00b894;
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+  padding-bottom: 64px;
+}
+[data-theme="night"] .ambient-workspace {
+  --local: #338ced;
+  --call: #e76624;
+  --changes: #00a888;
+}
+[data-tone="local"] {
+  --tone: var(--local);
+}
+[data-tone="changes"] {
+  --tone: var(--changes);
+}
+[data-tone="call"] {
+  --tone: var(--call);
+}
+[data-tone="rest"] {
+  --tone: var(--muted);
+}
+.day-status,
+.day-row,
+.day-legend span,
+.day-week button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.day-status {
+  font-size: 13px;
+}
+.day-panel,
+.day-detail,
+.day-empty {
+  padding: 18px 22px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+}
+.day-row button,
+.day-week button,
+.day-row select,
+.day-row input[type="date"] {
+  min-height: 34px;
+  min-width: 34px;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+.day-bar button[aria-label],
+.day-evidence button[aria-label] {
+  font-size: 20px;
+  line-height: 1;
+}
+.day-bar input[type="date"] {
+  font-size: 15px;
+  font-weight: 600;
+  border: 0;
+}
+.day-refresh {
+  margin-left: auto;
+}
+.day-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin: 14px 0 0;
+}
+.day-week button {
+  justify-content: center;
+  border: 0;
+  color: var(--muted);
+  padding: 8px 0;
+}
+.day-week b {
+  font-size: 16px;
+  color: var(--fg);
+}
+.day-week button[aria-pressed="true"] {
+  background: var(--primary);
+  color: white;
+}
+.day-week button[aria-pressed="true"] b {
+  color: white;
+}
+.day-scale {
+  position: relative;
+  margin: 34px 17px 15px;
+  height: 22px;
+  background: var(--fg-soft);
+  border-radius: 5px;
+}
+.day-scale time {
+  position: absolute;
+  top: -20px;
+  font-size: 11px;
+  color: var(--muted);
+  transform: translateX(-50%);
+}
+.day-scale button {
+  position: absolute;
+  padding: 0;
+  height: 22px;
+  min-width: 4px;
+  min-height: 0;
+  background: var(--tone);
+  border: 1px solid var(--surface);
+  border-radius: 4px;
+}
+.day-scale button[data-tone="rest"] {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--border) 0 4px,
+    var(--fg-soft) 4px 7px
+  );
+}
+.day-scale button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  outline: 2px solid var(--fg);
+  outline-offset: 1px;
+  z-index: 1;
+}
+.day-legend {
+  gap: 8px 18px;
+  font-size: 12px;
+  justify-content: center;
+}
+.day-legend span {
+  gap: 6px;
+}
+.day-legend i {
+  height: 9px;
+  width: 9px;
+  background: var(--tone);
+  border-radius: 3px;
+}
+.day-heading {
+  margin: 24px 0 12px;
+}
+.day-row h2,
+.day-detail h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.day-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(340px, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+.day-agenda {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  max-height: 72vh;
+  overflow: auto;
+  padding: 4px;
+  scrollbar-width: thin;
+}
+.day-card {
+  display: flex;
+  align-items: stretch;
+  text-align: left;
+  gap: 14px;
+  min-width: 0;
+  background: color-mix(in srgb, var(--tone) 8%, var(--surface));
+  border-color: transparent;
+  padding: 13px 16px;
+}
+.day-card[data-tone="rest"] {
+  padding-block: 7px;
+  background: var(--surface);
+}
+.day-card[aria-pressed="true"],
+.day-card:hover {
+  border-color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 14%, var(--surface));
+}
+.day-card time {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  width: 58px;
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 600;
+  border-right: 3px solid var(--tone);
+}
+.day-card time small {
+  font-weight: 400;
+  line-height: 1.4;
+}
+.day-copy {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.day-copy > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.day-copy span {
+  font-size: 12px;
+}
+.day-card img {
+  width: 80px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 6px;
+  align-self: center;
+}
+.day-detail {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  position: sticky;
+  top: 14px;
+  border-top: 3px solid var(--tone);
+}
+.day-detail .day-row,
+.day-report .day-row {
+  justify-content: space-between;
+}
+.day-detail h2 {
+  margin: 12px 0 6px;
+  line-height: 1.5;
+}
+.day-detail time,
+.day-tag,
+.day-detail b {
+  font-size: 12px;
+}
+.day-tag {
+  background: color-mix(in srgb, var(--tone) 14%, var(--surface));
+  padding: 4px 9px;
+  border-radius: 6px;
+  font-weight: 600;
+}
+.day-evidence {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.day-evidence .day-row {
+  gap: 4px;
+  font-size: 12px;
+}
+.day-evidence .day-row strong {
+  margin-right: auto;
+}
+.day-evidence select {
+  max-width: 50%;
+  font-size: 12px;
+}
+.ambient-frame-preview,
+.day-evidence audio {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  border-radius: 8px;
+}
+.ambient-frame-preview {
+  max-height: 30vh;
+  object-fit: contain;
+  background: var(--fg-soft);
+}
+.day-transcript {
+  margin-top: 12px;
+  font-size: 13px;
+}
+.day-report {
+  margin-top: 22px;
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.day-report li {
+  line-height: 1.8;
+}
+.day-empty {
+  text-align: center;
+  padding: 38px;
+}
+.day-empty .icon {
+  width: 32px;
+  height: 32px;
+  margin-bottom: 10px;
+}
+@container (max-width: 745px) {
+  .day-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .day-agenda {
+    max-height: 38vh;
+  }
+  .day-week button {
+    flex-direction: column;
+    gap: 3px;
+  }
+  .day-panel,
+  .day-detail {
+    padding: 12px;
+  }
+  .day-scale time:nth-of-type(even):not(:last-of-type) {
+    display: none;
+  }
+}
+@container (max-width: 450px) {
+  .day-refresh {
+    margin: 0;
+  }
+  .day-card img {
+    display: none;
+  }
+  .day-evidence .day-row strong {
+    width: 100%;
+  }
+}
+@media (forced-colors: active) {
+  .day-card[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+  }
+}
 .record-banner {
   display: flex;
   align-items: center;

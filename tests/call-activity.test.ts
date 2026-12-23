@@ -40,6 +40,19 @@ test("one hint per sustained two-way call followed by a stable release", () => {
   }
 });
 
+test("sustained two-way activity reports a call start once", () => {
+  const events: string[] = [];
+  const tracker = new MeetingCallTracker(
+    () => events.push("ended"),
+    () => events.push("cancel"),
+    () => events.push("started"),
+  );
+  for (let i = 0; i < 8; i++) tracker.sample("7 1 1", i * 5_000);
+  tracker.sample("7 1 1", 40_000);
+  tracker.sample("7 1 1", 45_000);
+  assert.deepEqual(events, ["started"]);
+});
+
 test("brief, one-way, cross-app and overlapping activity cannot arm a call", () => {
   const m = monitor();
   m.send("7 0 0", 20);

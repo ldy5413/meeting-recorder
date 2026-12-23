@@ -12,6 +12,9 @@ import {
   powerSaveBlocker,
   shell,
   net,
+  Tray,
+  Menu,
+  globalShortcut,
 } from "electron";
 import { join, extname, basename, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -68,6 +71,16 @@ import {
   capturePath,
   finalizeScreenRecording,
 } from "./screen-recording";
+import { AmbientService } from "./ambient";
+import { describeLegacyFrames } from "./ambient-history";
+import { generateAmbientDailySummary } from "./ambient-summary";
+import { saveAmbientMarkdown } from "./ambient-export";
+import { ambientMediaPath } from "./ambient-media";
+import {
+  AmbientSettingsSchema,
+  ambientDefaults,
+  ambientShift,
+} from "../shared/ambient";
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -109,12 +122,54 @@ let screenSelection: {
   expires: number;
 } | null = null;
 let screenGrant: { name: string } | null = null;
+let ambient: AmbientService;
+let ambientTray: Tray | null = null;
 let quitAfterCapture = false;
 const finalizingScreens = new Map<string, Promise<void>>();
+function updateAmbientTray() {
+  if (!ambientTray) return;
+  const status = ambient?.state().status ?? "off";
+  ambientTray.setToolTip(`会议手记 · 全天记录：${status}`);
+  ambientTray.setContextMenu(
+    Menu.buildFromTemplate([
+      {
+        label: status === "paused" ? "恢复全天记录" : "暂停全天记录",
+        enabled: !!ambient?.state().sessionId,
+        click: () => {
+          if (!ambient?.state().sessionId) return;
+          if (status === "paused") ambient.resume();
+          else ambient.pause();
+          updateAmbientTray();
+        },
+      },
+      { type: "separator" },
+      { label: "打开会议手记", click: () => win?.show() },
+      { label: "退出", click: () => app.quit() },
+    ]),
+  );
+}
+function createAmbientTray() {
+  if (ambientTray) return;
+  const icon = nativeImage.createFromPath(
+    join(__dirname, "../dist/app-icon.png"),
+  );
+  ambientTray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon);
+  ambientTray.on("click", () => win?.show());
+  updateAmbientTray();
+  globalShortcut.register("CommandOrControl+Alt+Shift+M", () => {
+    if (!ambient?.state().sessionId) return;
+    const status = ambient.state().status;
+    if (status === "paused") ambient.resume();
+    else ambient.pause();
+    updateAmbientTray();
+    win?.webContents.send("ambient:state", ambient.state());
+  });
+}
 const library = () => join(app.getPath("userData"), "library");
 const audioDir = () => join(library(), "audio");
 const settingsPath = () => join(app.getPath("userData"), "settings.json");
 const defaults: Settings = {
+  ambient: ambientDefaults,
   asrMode: process.platform === "win32" ? "local" : "remote",
   asrUrl: "http://127.0.0.1:8765",
   baseUrl: "https://api.example.com/v1",
@@ -124,12 +179,16 @@ const defaults: Settings = {
   consent: false,
 };
 function settings(): Settings {
-  return existsSync(settingsPath())
-    ? SettingsSchema.parse({
-        ...defaults,
-        ...JSON.parse(readFileSync(settingsPath(), "utf8")),
-      })
-    : defaults;
+  if (!existsSync(settingsPath())) return defaults;
+  const stored = JSON.parse(readFileSync(settingsPath(), "utf8"));
+  return SettingsSchema.parse({
+    ...defaults,
+    ...stored,
+    ambient: AmbientSettingsSchema.parse({
+      ...ambientDefaults,
+      ...(stored.ambient ?? {}),
+    }),
+  });
 }
 const uiText = (text: string) =>
   translateMessage(
@@ -140,6 +199,7 @@ const uiText = (text: string) =>
 // recorder for either the floating window or the optional Windows probe.
 let guardOverlay: RecordingOverlay | undefined;
 let stopWatchingCalls: (() => void) | undefined;
+let stopAmbientCalls: (() => void) | undefined;
 let guardPreferences = guardDefaults;
 let guardLocale: UiLocale;
 function closeRecordingGuard() {
@@ -207,7 +267,31 @@ function openStore(resume = false) {
   }
   mkdirSync(audioDir(), { recursive: true });
   store = new Store(join(library(), "library.sqlite"), settings);
+  const localAsr = new LocalAsr(
+    join(resources, "local-asr"),
+    join(library(), "work"),
+    asrModels,
+  );
+  ambient = new AmbientService(
+    store,
+    library,
+    () => ({ ambient: settings().ambient }),
+    (command) => {
+      if (win && !win.isDestroyed())
+        win.webContents.send("ambient:command", command);
+    },
+    localAsr,
+    updateAmbientTray,
+  );
   const interrupted = store.recover();
+  store.recoverAmbientSessions();
+  ambient.restoreCandidate(
+    store
+      .ambientCandidates()
+      .filter((candidate) => ["candidate", "ended"].includes(candidate.status))
+      .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
+      .at(-1),
+  );
   for (const m of store.all<Meeting>("meetings"))
     if (m.deletedAt) continue;
     else if (m.capture && m.capture.status !== "complete") {
@@ -229,11 +313,7 @@ function openStore(resume = false) {
     audioDir(),
     settings,
     secret,
-    new LocalAsr(
-      join(resources, "local-asr"),
-      join(library(), "work"),
-      asrModels,
-    ),
+    localAsr,
     (picture) => {
       const image = nativeImage.createFromDataURL(picture);
       const size = image.getSize();
@@ -242,6 +322,7 @@ function openStore(resume = false) {
     },
     () => net.isOnline(),
   );
+  ambient.resumeTranscriptions();
   // A restored backup must never cause automatic data transmission.
   if (resume) services.resumeInterrupted(interrupted);
 }
@@ -288,7 +369,19 @@ function mediaFile(host: string, name: string) {
       )
   )
     return join(frameDirectory(audioDir()), name);
-  return undefined;
+  if (host !== "ambient-audio" && host !== "ambient-frames") return;
+  const [id, file] = name.split("/");
+  if (!id || !file) return;
+  return ambientMediaPath(
+    host,
+    name,
+    host === "ambient-audio" ? store.ambientClips(id, file) : [],
+    host === "ambient-frames" ? store.ambientFrames(id, file) : [],
+    (sessionId) => {
+      const session = store.ambientSession(sessionId);
+      return session.settings.storageDirectory || join(library(), "ambient");
+    },
+  );
 }
 function finishRecording() {
   if (!recording) return;
@@ -365,9 +458,110 @@ function requestScreenStop(quit = false) {
     }, 5000).unref();
   }
 }
+let currentShift: string | null = null;
+function startAmbient(automatic = false) {
+  const prefs = settings().ambient;
+  if (process.platform !== "win32")
+    throw new Error("全天记录首版仅支持 Windows 11");
+  if (!prefs?.enabled || !prefs.consent)
+    throw new Error(
+      "请先允许全天工作记录，并确认采集麦克风、系统声音和所有显示器截图",
+    );
+  if (
+    recording ||
+    screenRecording ||
+    finalizingScreens.size ||
+    mediaOperations.size ||
+    maintenance
+  )
+    throw new Error("请先结束当前录制或文件操作");
+  if (ambient.state().sessionId) return ambient.state();
+  currentShift = ambientShift(new Date(), prefs);
+  if (!automatic)
+    store.db.exec("DELETE FROM meta WHERE key='ambientStoppedShift'");
+  const state = ambient.start();
+  stopAmbientCalls?.();
+  stopAmbientCalls = watchMeetingCalls(
+    () => ambient.callEnded(),
+    () => {},
+    () => ambient.callStarted(),
+    () => ambient.callLost(),
+  );
+  updateAmbientTray();
+  return state;
+}
+function stopAmbient(manual = false, interrupted = false) {
+  if (manual && currentShift)
+    store.db
+      .prepare("INSERT OR REPLACE INTO meta VALUES ('ambientStoppedShift', ?)")
+      .run(currentShift);
+  stopAmbientCalls?.();
+  stopAmbientCalls = undefined;
+  return ambient.stop(interrupted);
+}
 app.whenReady().then(async () => {
   openStore(true);
+  createAmbientTray();
+  ambient.cleanup();
+  const ambientCleanupTimer = setInterval(
+    () => ambient.cleanup(),
+    60 * 60 * 1000,
+  );
+  ambientCleanupTimer.unref();
+  powerMonitor.on("lock-screen", () => ambient.screenLocked(true));
+  powerMonitor.on("unlock-screen", () => ambient.screenLocked(false));
+  const ambientScheduleTimer = setInterval(() => {
+    if (
+      process.platform !== "win32" ||
+      maintenance ||
+      !win ||
+      win.isDestroyed()
+    )
+      return;
+    const prefs = settings().ambient;
+    const shift = prefs && ambientShift(new Date(), prefs);
+    if (ambient.state().sessionId) {
+      if (
+        !prefs?.enabled ||
+        !prefs.consent ||
+        (currentShift && currentShift !== shift)
+      )
+        stopAmbient();
+      else if (shift) currentShift = shift;
+      return;
+    }
+    if (
+      !shift ||
+      !prefs?.enabled ||
+      !prefs.consent ||
+      recording ||
+      screenRecording ||
+      finalizingScreens.size ||
+      mediaOperations.size ||
+      powerMonitor.getSystemIdleState(300) !== "active"
+    )
+      return;
+    if (
+      store.db
+        .prepare("SELECT value FROM meta WHERE key='ambientStoppedShift'")
+        .get()?.value !== shift
+    )
+      startAmbient(true);
+  }, 15_000);
+  ambientScheduleTimer.unref();
+  const dailySummaryTimer = setInterval(() => {
+    const prefs = settings().ambient;
+    if (!prefs?.dailySummaryEnabled) return;
+    const now = new Date();
+    const [hours, minutes] = prefs.dailySummaryTime.split(":").map(Number);
+    if (now.getHours() !== hours || now.getMinutes() !== minutes) return;
+    const date = now.toLocaleDateString("sv-SE");
+    void generateAmbientDailySummary(store, services, date).catch(() => {});
+  }, 60_000);
+  dailySummaryTimer.unref();
   powerMonitor.on("suspend", () => {
+    const state = ambient.state();
+    if (state.sessionId) stopAmbient(state.status === "paused", true);
     if (screenRecording) void finishScreenCapture(screenRecording.id, true);
     if (recording) {
       const id = recording.id;
@@ -482,6 +676,8 @@ app.whenReady().then(async () => {
       store.revision(),
       models,
       prefs,
+      ambient?.state(),
+      ambient?.candidate(),
       existsSync(join(app.getPath("userData"), "key.encrypted")),
       existsSync(join(app.getPath("userData"), "asrKey.encrypted")),
     ]);
@@ -529,6 +725,11 @@ app.whenReady().then(async () => {
               records: store.all("records"),
               jobs: store.jobViews(),
               templates: store.templates(),
+              ambient: ambient.state(),
+              ambientCandidate: ambient.candidate(),
+              ambientDailySummary: store.ambientDailySummary(
+                new Date().toLocaleDateString("sv-SE"),
+              ),
               settings: {
                 ...prefs,
                 hasKey: !!secret("key"),
@@ -680,10 +881,87 @@ app.whenReady().then(async () => {
             }
             break;
           }
+          case "ambient.start":
+            value = startAmbient();
+            break;
+          case "ambient.stop":
+            value = stopAmbient(true);
+            break;
+          case "ambient.pause":
+            value = ambient.pause();
+            break;
+          case "ambient.resume":
+            value = ambient.resume();
+            break;
+          case "ambient.summary":
+            value = ambient.summary();
+            break;
+          case "ambient.candidate.ignore":
+            value = await ambient.ignoreCandidate();
+            break;
+          case "ambient.candidate.confirm":
+            stopAmbientCalls?.();
+            stopAmbientCalls = undefined;
+            value = await ambient.confirmCandidate();
+            break;
+          case "ambient.transcript.retry":
+            value = ambient.retryTranscript(r.id);
+            break;
+          case "ambient.dailySummary.generate":
+            value = await generateAmbientDailySummary(store, services, r.date);
+            break;
+          case "ambient.dailySummary.get":
+            value = store.ambientDailySummary(
+              r.date ?? new Date().toLocaleDateString("sv-SE"),
+            );
+            break;
+          case "ambient.timeline.get": {
+            const timeline = store.ambientTimeline(r.date);
+            await describeLegacyFrames(store, library(), timeline.blocks);
+            value = timeline;
+            break;
+          }
+          case "ambient.export": {
+            const out = await dialog.showSaveDialog(win, {
+              defaultPath: `ambient-${r.date}.md`,
+              filters: [{ name: "Markdown", extensions: ["md"] }],
+            });
+            if (out.filePath)
+              value = saveAmbientMarkdown(out.filePath, r.content);
+            break;
+          }
+          case "ambient.audio.start":
+            ambient.audioStarted(r.sessionId);
+            break;
+          case "ambient.audio.chunk":
+            ambient.appendAudio(
+              r.sessionId,
+              r.seq,
+              r.startedAt,
+              r.endedAt,
+              r.data,
+            );
+            break;
+          case "ambient.audio.vad":
+            ambient.setVad(r.sessionId, r.vad);
+            break;
+          case "ambient.audio.error":
+            stopAmbientCalls?.();
+            stopAmbientCalls = undefined;
+            ambient.audioError(r.sessionId, r.message);
+            break;
+          case "ambient.audio.stop":
+            ambient.audioStopped(r.sessionId);
+            break;
           case "record.start": {
             noActiveMeetingJob(r.id);
-            if (recording || screenRecording || finalizingScreens.size)
-              throw new Error("已有录制进行中");
+            if (
+              recording ||
+              screenRecording ||
+              finalizingScreens.size ||
+              ambient?.state().sessionId
+            )
+              throw new Error("已有录制进行中，请先结束全天记录");
             const m = store.get<Meeting>("meetings", r.id);
             if (m.audio || m.segments.length)
               throw new Error("请新建会议开始录音");
@@ -741,8 +1019,13 @@ app.whenReady().then(async () => {
           case "screen.select": {
             if (process.platform !== "win32")
               throw new Error("应用内录屏当前先支持 Windows");
-            if (recording || screenRecording || finalizingScreens.size)
-              throw new Error("已有录制进行中");
+            if (
+              recording ||
+              screenRecording ||
+              finalizingScreens.size ||
+              ambient?.state().sessionId
+            )
+              throw new Error("已有录制进行中，请先结束全天记录");
             await Promise.all([
               mediaCommand("ffmpeg", ["-version"], AbortSignal.timeout(10000)),
               mediaCommand("ffprobe", ["-version"], AbortSignal.timeout(10000)),
@@ -771,6 +1054,7 @@ app.whenReady().then(async () => {
               recording ||
               screenRecording ||
               finalizingScreens.size ||
+              ambient?.state().sessionId ||
               !screenGrant
             )
               throw new Error("请重新检查录制来源与权限");
@@ -948,6 +1232,7 @@ app.whenReady().then(async () => {
                   "uiLanguage",
                   "defaultReportLanguage",
                   "recordingGuard",
+                  "ambient",
                 ].includes(key),
             ) as (keyof Settings)[];
             const serviceChanged =
@@ -974,6 +1259,11 @@ app.whenReady().then(async () => {
               }
             writeFileSync(`${settingsPath()}.tmp`, JSON.stringify(r.settings));
             renameSync(`${settingsPath()}.tmp`, settingsPath());
+            if (
+              !oldSettings.ambient?.transcriptionEnabled &&
+              r.settings.ambient?.transcriptionEnabled
+            )
+              ambient.resumeTranscriptions();
             guardLocale = resolveUiLocale(
               r.settings.uiLanguage,
               app.getLocale(),
@@ -1251,6 +1541,9 @@ app.on("before-quit", (e) => {
     return;
   }
   if (recording) finishRecording();
+  stopAmbientCalls?.();
+  stopAmbientCalls = undefined;
+  if (ambient?.state().sessionId) ambient.stop(true);
   services?.controllers.forEach((controller) => controller.abort());
   asrModels?.close();
 });

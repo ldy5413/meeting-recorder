@@ -1,0 +1,812 @@
+import { desktopCapturer, nativeImage, powerMonitor } from "electron";
+import { randomUUID } from "node:crypto";
+import {
+  mkdirSync,
+  unlinkSync,
+  writeFileSync,
+  existsSync,
+  statSync,
+} from "node:fs";
+import { join } from "node:path";
+import { renameSync } from "node:fs";
+import {
+  ambientDefaults,
+  cleanupBefore,
+  captureMode,
+  matchesAmbientWindow,
+  type AmbientClip,
+  type AmbientEvent,
+  type AmbientFrame,
+  type AmbientSettings,
+  type AmbientState,
+  type AmbientCandidate,
+  type AmbientPromotion,
+  type AmbientSummary,
+  type AmbientTranscript,
+} from "../shared/ambient";
+import { AmbientCandidateTracker } from "../shared/ambient-candidate";
+import type { Store } from "./store";
+import type { LocalAsrRunner } from "./local-asr";
+import { materializeAmbientAudio } from "./ambient-promotion";
+import { readActiveWindow, type ActiveWindow } from "./windows-active-window";
+
+const audioChunkLimit = 64 * 1024 * 1024;
+
+type Runtime = {
+  sessionId: string;
+  status: AmbientState["status"];
+  audioSeq: number;
+  vad: AmbientClip["vad"];
+  screenshotTimer?: ReturnType<typeof setInterval>;
+  windowTimer?: ReturnType<typeof setInterval>;
+  manual?: boolean;
+  started?: boolean;
+  checking?: boolean;
+  generation: number;
+  activity?: AmbientClip["activity"];
+  pauseBoundary?: {
+    at: string;
+    activity: AmbientClip["activity"];
+    discardTail: boolean;
+  };
+  activeWindow?: ActiveWindow;
+  stopTimer?: ReturnType<typeof setTimeout>;
+};
+
+export class AmbientService {
+  private runtime?: Runtime;
+  private locked = false;
+  private inCall = false;
+  private stoppingInterrupted = false;
+  private readonly candidates = new AmbientCandidateTracker();
+  private lastSummary: AmbientSummary = {
+    sessionId: null,
+    audioClipCount: 0,
+    screenshotCount: 0,
+    transcriptCount: 0,
+    totalBytes: 0,
+    lastAudioAt: null,
+    lastScreenshotAt: null,
+  };
+  private current: AmbientState = {
+    sessionId: null,
+    status: "off",
+    startedAt: null,
+    pausedAt: null,
+  };
+  private transcriptionTail: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    private store: Store,
+    private library: () => string,
+    private settings: () => { ambient?: AmbientSettings },
+    private send: (command: {
+      action: "start" | "stop" | "pause" | "resume";
+      sessionId?: string;
+    }) => void,
+    private localAsr?: LocalAsrRunner,
+    private statusChanged: () => void = () => {},
+  ) {}
+
+  state(): AmbientState {
+    return { ...this.current, activeWindow: this.runtime?.activeWindow };
+  }
+
+  candidate(): AmbientCandidate | undefined {
+    return this.candidates.candidate;
+  }
+
+  restoreCandidate(candidate?: AmbientCandidate) {
+    this.candidates.restore(candidate);
+  }
+
+  summary(): AmbientSummary {
+    const sessionId = this.runtime?.sessionId ?? this.lastSummary.sessionId;
+    if (!sessionId) return this.lastSummary;
+    const clips = this.store.ambientClips(sessionId);
+    const frames = this.store.ambientFrames(sessionId);
+    this.lastSummary = {
+      sessionId,
+      audioClipCount: clips.length,
+      screenshotCount: frames.length,
+      transcriptCount: this.store
+        .ambientTranscripts(sessionId)
+        .filter((transcript) => transcript.status === "complete").length,
+      totalBytes: clips.reduce((total, clip) => total + clip.bytes, 0),
+      lastAudioAt: clips.at(-1)?.endedAt ?? null,
+      lastScreenshotAt: frames.at(-1)?.capturedAt ?? null,
+    };
+    return this.lastSummary;
+  }
+
+  start() {
+    if (this.runtime) return this.state();
+    const settings = this.settings().ambient ?? ambientDefaults;
+    const session = this.store.createAmbientSession(settings);
+    const runtime: Runtime = {
+      sessionId: session.id,
+      status: "starting",
+      generation: 0,
+      audioSeq: 0,
+      vad: "unknown",
+    };
+    this.runtime = runtime;
+    this.current = {
+      sessionId: session.id,
+      status: "starting",
+      startedAt: session.startedAt,
+      pausedAt: null,
+    };
+    this.candidates.restore(undefined);
+    this.inCall = false;
+    runtime.screenshotTimer = setInterval(
+      () => void this.captureScreens(),
+      settings.screenshotIntervalSeconds * 1000,
+    );
+    runtime.windowTimer = setInterval(() => void this.updateWindow(), 2000);
+    void this.updateWindow();
+    return this.state();
+  }
+
+  stop(interrupted = false) {
+    const runtime = this.runtime;
+    if (!runtime) return this.state();
+    if (runtime.status === "stopping") return this.state();
+    this.stoppingInterrupted = interrupted;
+    runtime.status = "stopping";
+    this.current.status = "stopping";
+    this.statusChanged();
+    runtime.generation++;
+    if (runtime.screenshotTimer) clearInterval(runtime.screenshotTimer);
+    if (runtime.windowTimer) clearInterval(runtime.windowTimer);
+    if (!runtime.started) {
+      this.finishStop(false);
+      return this.state();
+    }
+    this.send({ action: "stop" });
+    runtime.stopTimer = setTimeout(() => this.finishStop(true), 5000);
+    runtime.stopTimer.unref();
+    return this.state();
+  }
+
+  pause() {
+    if (this.runtime) {
+      this.runtime.manual = true;
+      this.hold(this.runtime, "paused");
+    }
+    return this.state();
+  }
+
+  resume() {
+    if (this.runtime) this.runtime.manual = false;
+    void this.updateWindow();
+    return this.state();
+  }
+
+  screenLocked(locked: boolean) {
+    this.locked = locked;
+    if (locked && this.runtime && !this.runtime.manual)
+      this.hold(this.runtime, "locked");
+    else void this.updateWindow();
+  }
+
+  private hold(
+    runtime: Runtime,
+    reason: "paused" | "excluded" | "idle" | "locked",
+  ) {
+    if (runtime.status === "stopping" || runtime.status === reason) return;
+    const wasActive = !this.current.pausedAt;
+    runtime.generation++;
+    this.current.pausedAt = new Date().toISOString();
+    if (wasActive)
+      runtime.pauseBoundary = {
+        at: this.current.pausedAt,
+        activity: runtime.activity,
+        discardTail: reason !== "idle",
+      };
+    else if (runtime.pauseBoundary && reason !== "idle")
+      runtime.pauseBoundary.discardTail = true;
+    runtime.activeWindow = undefined;
+    runtime.activity = undefined;
+    runtime.status = this.current.status = reason;
+    this.candidates.interrupted(this.current.pausedAt);
+    this.persistCandidate();
+    this.recordEvent(reason === "paused" ? "pause" : reason);
+    this.statusChanged();
+    if (wasActive && runtime.started) this.send({ action: "pause" });
+  }
+
+  audioStarted(sessionId: string) {
+    const runtime = this.assertActive(sessionId);
+    if (runtime.status !== "starting") return;
+    runtime.pauseBoundary = undefined;
+    runtime.status = this.current.status = "recording";
+    this.statusChanged();
+    if (this.inCall) this.callStarted();
+    void this.captureScreens();
+  }
+
+  appendAudio(
+    sessionId: string,
+    seq: number,
+    startedAt: string,
+    endedAt: string,
+    data: Uint8Array,
+  ) {
+    const runtime = this.assertActive(sessionId);
+    if (seq !== runtime.audioSeq)
+      throw new Error("全天音频片段顺序不一致，已停止保存");
+    if (!data.length || data.length > audioChunkLimit)
+      throw new Error("全天音频片段超过大小限制");
+    // A pause flushes the last recording asynchronously, before the next audio.start.
+    const boundary = runtime.pauseBoundary;
+    // A WebM payload cannot be trimmed by changing its timestamps. Drop segments
+    // crossing a privacy boundary before writing any bytes or queuing transcription.
+    if (
+      boundary &&
+      (startedAt >= boundary.at ||
+        (boundary.discardTail && endedAt >= boundary.at))
+    ) {
+      runtime.audioSeq++;
+      runtime.vad = "unknown";
+      return;
+    }
+    if (boundary && endedAt > boundary.at) endedAt = boundary.at;
+    const directory = this.audioDirectory(sessionId);
+    const file = `${sessionId}-${seq}.webm`;
+    const path = join(directory, file);
+    writeFileSync(path, Buffer.from(data), { flag: "wx" });
+    const clip: AmbientClip = {
+      id: randomUUID(),
+      sessionId,
+      file,
+      startedAt,
+      endedAt,
+      bytes: data.byteLength,
+      sequence: seq,
+      vad: runtime.vad,
+      activity: boundary?.activity ?? runtime.activity,
+      retained: false,
+    };
+    try {
+      this.store.putAmbientClip(clip);
+    } catch (error) {
+      this.removeIfExists(path);
+      throw error;
+    }
+    runtime.audioSeq++;
+    runtime.vad = "unknown";
+    if (clip.vad === "speech") void this.enqueueTranscript(clip);
+    return clip;
+  }
+
+  resumeTranscriptions() {
+    const prefs = this.settings().ambient ?? ambientDefaults;
+    if (!prefs.transcriptionEnabled || !this.localAsr) return;
+    const transcripts = this.store.ambientTranscripts();
+    const byClip = new Set(transcripts.map((transcript) => transcript.clipId));
+    for (const clip of this.store.ambientClips()) {
+      if (clip.vad === "speech" && !byClip.has(clip.id))
+        void this.enqueueTranscript(clip);
+    }
+    for (const transcript of transcripts)
+      if (transcript.status === "queued" || transcript.status === "running") {
+        transcript.status = "queued";
+        transcript.error = null;
+        transcript.updatedAt = new Date().toISOString();
+        this.store.putAmbientTranscript(transcript);
+        const clip = this.store
+          .ambientClips()
+          .find((item) => item.id === transcript.clipId);
+        if (clip) void this.enqueueTranscript(clip, transcript);
+      }
+  }
+
+  private enqueueTranscript(clip: AmbientClip, existing?: AmbientTranscript) {
+    const prefs = this.settings().ambient ?? ambientDefaults;
+    if (!prefs.transcriptionEnabled || !this.localAsr) return;
+    if (existing?.status === "complete") return;
+    if (!existing && this.store.ambientTranscriptForClip(clip.id)) return;
+    const transcript: AmbientTranscript = existing ?? {
+      id: randomUUID(),
+      clipId: clip.id,
+      sessionId: clip.sessionId,
+      startedAt: clip.startedAt,
+      endedAt: clip.endedAt,
+      language: prefs.transcriptionLanguage,
+      provider: "cpu",
+      status: "queued",
+      segments: [],
+      text: "",
+      model:
+        prefs.transcriptionLanguage === "zh"
+          ? "qwen3-0.6b-int8"
+          : "sensevoice-int8",
+      error: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    this.store.putAmbientTranscript(transcript);
+    const run = this.transcriptionTail
+      .catch(() => {})
+      .then(async () => {
+        if (!this.localAsr) return;
+        transcript.status = "running";
+        transcript.updatedAt = new Date().toISOString();
+        this.store.putAmbientTranscript(transcript);
+        const controller = new AbortController();
+        try {
+          const result = await this.localAsr.run({
+            audio: join(this.audioPath(clip.sessionId), clip.file),
+            language: transcript.language,
+            task: "transcribe",
+            keywords: [],
+            segments: [],
+            speakers: {},
+            signal: controller.signal,
+            progress: () => {},
+            ambient: true,
+          });
+          transcript.segments =
+            result.segments as AmbientTranscript["segments"];
+          transcript.text = transcript.segments
+            .map((segment) => segment.text)
+            .filter(Boolean)
+            .join(" ");
+          transcript.status = "complete";
+          transcript.error = null;
+        } catch (error) {
+          transcript.status = "failed";
+          transcript.error =
+            error instanceof Error ? error.message : String(error);
+        }
+        transcript.updatedAt = new Date().toISOString();
+        this.store.putAmbientTranscript(transcript);
+      });
+    this.transcriptionTail = run.catch(() => {});
+    return run;
+  }
+
+  setVad(sessionId: string, vad: AmbientClip["vad"]) {
+    const runtime = this.assertActive(sessionId);
+    runtime.vad = vad;
+    const latest = this.store.ambientClips(sessionId).at(-1);
+    if (latest && latest.vad === "unknown")
+      this.store.updateAmbientClipVad(latest.id, vad);
+    if (vad === "speech") {
+      this.candidates.speech(new Date().toISOString());
+      this.persistCandidate();
+      if (latest && !this.store.ambientTranscriptForClip(latest.id))
+        void this.enqueueTranscript({ ...latest, vad: "speech" });
+    }
+  }
+
+  callLost() {
+    this.inCall = false;
+  }
+
+  callStarted() {
+    if (!this.runtime || this.runtime.status === "stopping") return;
+    this.inCall = true;
+    if (this.runtime.status !== "recording") {
+      void this.updateWindow();
+      return;
+    }
+    const candidate = this.candidates.callStarted(new Date().toISOString());
+    candidate.sessionId = this.runtime.sessionId;
+    this.persistCandidate();
+  }
+
+  callEnded() {
+    this.inCall = false;
+    this.candidates.callEnded(new Date().toISOString());
+    this.persistCandidate();
+  }
+
+  async ignoreCandidate() {
+    this.candidates.ignore(new Date().toISOString());
+    this.persistCandidate();
+    return this.candidate();
+  }
+
+  retryTranscript(id: string) {
+    const transcript = this.store
+      .ambientTranscripts()
+      .find((item) => item.id === id);
+    if (!transcript) throw new Error("环境转写不存在");
+    const clip = this.store
+      .ambientClips()
+      .find((item) => item.id === transcript.clipId);
+    if (!clip) throw new Error("环境音频片段不存在");
+    transcript.status = "queued";
+    transcript.error = null;
+    transcript.updatedAt = new Date().toISOString();
+    this.store.putAmbientTranscript(transcript);
+    void this.enqueueTranscript(clip, transcript);
+    return transcript;
+  }
+
+  async confirmCandidate() {
+    const candidate = this.candidate();
+    const runtime = this.runtime;
+    if (!candidate || !["candidate", "ended"].includes(candidate.status))
+      throw new Error("当前没有可确认的会议候选");
+    const confirmedAt = new Date();
+    const bufferStart = new Date(confirmedAt.getTime() - 2 * 60 * 1000);
+    if (this.runtime) await this.stopAndWait();
+    const clips = this.store
+      .ambientClips(candidate.sessionId)
+      .filter(
+        (clip) =>
+          Date.parse(clip.endedAt) > bufferStart.getTime() &&
+          Date.parse(clip.startedAt) < confirmedAt.getTime(),
+      );
+    const frames = this.store
+      .ambientFrames(candidate.sessionId)
+      .filter(
+        (frame) =>
+          Date.parse(frame.capturedAt) >= bufferStart.getTime() &&
+          Date.parse(frame.capturedAt) <= confirmedAt.getTime(),
+      );
+    if (!clips.length) throw new Error("候选会议没有可提升的音频片段");
+    const meetingAudio = join(this.library(), "audio");
+    mkdirSync(meetingAudio, { recursive: true });
+    const temporary = join(meetingAudio, `${candidate.id}-ambient.wav`);
+    try {
+      await materializeAmbientAudio(
+        clips.map((clip) => ({
+          path: join(this.audioPath(candidate.sessionId), clip.file),
+          startedAt: clip.startedAt,
+          endedAt: clip.endedAt,
+        })),
+        bufferStart,
+        confirmedAt,
+        temporary,
+      );
+      const meeting = this.store.createMeeting(
+        `自动会议 ${confirmedAt.toLocaleString()}`,
+        null,
+        confirmedAt.toISOString(),
+      );
+      const file = `${meeting.id}.wav`;
+      renameSync(temporary, join(meetingAudio, file));
+      const promotion: AmbientPromotion = {
+        candidateId: candidate.id,
+        sessionId: candidate.sessionId,
+        bufferStart: bufferStart.toISOString(),
+        bufferEnd: confirmedAt.toISOString(),
+        clips: clips.map((clip) => ({
+          id: clip.id,
+          file: clip.file,
+          startedAt: clip.startedAt,
+          endedAt: clip.endedAt,
+          offsetSeconds: Math.max(
+            0,
+            (Date.parse(clip.startedAt) - bufferStart.getTime()) / 1000,
+          ),
+        })),
+        frames: frames.map((frame) => ({
+          id: frame.id,
+          file: frame.file,
+          capturedAt: frame.capturedAt,
+          offsetSeconds:
+            (Date.parse(frame.capturedAt) - bufferStart.getTime()) / 1000,
+        })),
+      };
+      meeting.audio = file;
+      meeting.sampleRate = 48000;
+      meeting.status = "ready";
+      meeting.ambientSource = promotion;
+      this.store.put("meetings", meeting);
+      this.candidates.confirm(
+        confirmedAt.toISOString(),
+        bufferStart.toISOString(),
+        meeting.id,
+      );
+      this.candidates.promote();
+      this.persistCandidate();
+      return meeting;
+    } catch (error) {
+      this.removeIfExists(temporary);
+      throw error;
+    }
+  }
+
+  private persistCandidate() {
+    const candidate = this.candidate();
+    if (!candidate || !candidate.sessionId) return;
+    this.store.putAmbientCandidate(candidate);
+  }
+
+  private async stopAndWait() {
+    if (!this.runtime) return;
+    this.stop();
+    const deadline = Date.now() + 6000;
+    while (this.runtime && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    if (this.runtime) throw new Error("全天记录没有及时停止，未提升会议候选");
+  }
+
+  audioError(sessionId: string, message: string) {
+    const runtime = this.runtime;
+    if (!runtime || runtime.sessionId !== sessionId) return;
+    this.lastSummary = this.summary();
+    this.candidates.interrupted(new Date().toISOString());
+    this.persistCandidate();
+    if (runtime.stopTimer) clearTimeout(runtime.stopTimer);
+    this.recordEvent("error", message);
+    if (runtime.screenshotTimer) clearInterval(runtime.screenshotTimer);
+    if (runtime.windowTimer) clearInterval(runtime.windowTimer);
+    this.store.finishAmbientSession(runtime.sessionId, true);
+    this.runtime = undefined;
+    this.stoppingInterrupted = false;
+    this.current = {
+      sessionId: null,
+      status: "error",
+      startedAt: null,
+      pausedAt: null,
+      lastError: message,
+    };
+    this.statusChanged();
+  }
+
+  audioStopped(sessionId: string) {
+    const runtime = this.runtime;
+    if (!runtime || runtime.sessionId !== sessionId) return;
+    if (runtime.status !== "stopping") return;
+    this.finishStop(false);
+  }
+
+  private finishStop(fallbackInterrupted: boolean) {
+    const runtime = this.runtime;
+    if (!runtime) return;
+    this.lastSummary = this.summary();
+    if (runtime.stopTimer) clearTimeout(runtime.stopTimer);
+    this.store.finishAmbientSession(
+      runtime.sessionId,
+      this.stoppingInterrupted || fallbackInterrupted,
+    );
+    this.runtime = undefined;
+    this.stoppingInterrupted = false;
+    this.current = {
+      sessionId: null,
+      status: "off",
+      startedAt: null,
+      pausedAt: null,
+    };
+    this.statusChanged();
+  }
+
+  cleanup(now = new Date()) {
+    const settings = this.settings().ambient ?? ambientDefaults;
+    const cutoff = cleanupBefore(now, settings.retentionDays).getTime();
+    for (const clip of this.store.ambientClips()) {
+      if (clip.retained || Date.parse(clip.endedAt) >= cutoff) continue;
+      this.removeIfExists(join(this.audioPath(clip.sessionId), clip.file));
+    }
+    for (const frame of this.store.ambientFrames()) {
+      if (Date.parse(frame.capturedAt) >= cutoff) continue;
+      this.removeIfExists(join(this.framePath(frame.sessionId), frame.file));
+    }
+  }
+
+  private async updateWindow() {
+    const runtime = this.runtime;
+    if (
+      !runtime ||
+      runtime.checking ||
+      runtime.manual ||
+      runtime.status === "stopping"
+    )
+      return;
+    const generation = runtime.generation;
+    const mode = captureMode(
+      false,
+      this.locked || powerMonitor.getSystemIdleState(300) === "locked",
+      false,
+      powerMonitor.getSystemIdleTime(),
+      this.inCall,
+    );
+    if (mode !== "recording") return this.hold(runtime, mode);
+    runtime.checking = true;
+    const active = await readActiveWindow();
+    runtime.checking = false;
+    if (this.runtime !== runtime || generation !== runtime.generation) return;
+    const prefs = this.settings().ambient ?? ambientDefaults;
+    const excluded = active
+      ? matchesAmbientWindow(active, prefs.excludedWindows)
+      : prefs.excludedWindows.length > 0;
+    const idleSeconds = powerMonitor.getSystemIdleTime();
+    const next = captureMode(
+      !!runtime.manual,
+      this.locked || powerMonitor.getSystemIdleState(300) === "locked",
+      excluded,
+      idleSeconds,
+      this.inCall,
+    );
+    if (next !== "recording") return this.hold(runtime, next);
+    runtime.activeWindow = active;
+    runtime.activity = {
+      app: active?.process,
+      title: prefs.captureWindowTitles
+        ? active?.title.trim().slice(0, 120)
+        : undefined,
+      idleSeconds,
+      call: this.inCall,
+    };
+    if (this.current.pausedAt) {
+      this.recordEvent(runtime.status === "excluded" ? "included" : "resume");
+      this.current.pausedAt = null;
+      runtime.status = this.current.status = "starting";
+    } else if (runtime.started) return;
+    this.send(
+      runtime.started
+        ? { action: "resume" }
+        : { action: "start", sessionId: runtime.sessionId },
+    );
+    runtime.started = true;
+    this.statusChanged();
+  }
+
+  private async captureScreens() {
+    const runtime = this.runtime;
+    if (!runtime || runtime.status !== "recording") return;
+    const generation = runtime.generation;
+    try {
+      const sources = await desktopCapturer.getSources({
+        types: ["screen"],
+        thumbnailSize: { width: 1600, height: 900 },
+      });
+      if (
+        this.runtime !== runtime ||
+        generation !== runtime.generation ||
+        runtime.status !== "recording"
+      )
+        return;
+      let settings = this.settings().ambient ?? ambientDefaults;
+      if (settings.excludedWindows.length) {
+        const active = await readActiveWindow();
+        if (this.runtime !== runtime || generation !== runtime.generation)
+          return;
+        settings = this.settings().ambient ?? ambientDefaults;
+        if (
+          settings.excludedWindows.length &&
+          (!active || matchesAmbientWindow(active, settings.excludedWindows))
+        ) {
+          this.hold(runtime, "excluded");
+          return;
+        }
+      }
+      for (const source of sources) {
+        const size = source.thumbnail.getSize();
+        if (!size.width || !size.height) continue;
+        const image = redact(
+          source.thumbnail,
+          source.id,
+          settings.redactedRegions,
+        );
+        const file = `${runtime.sessionId}-${randomUUID()}.jpg`;
+        writeFileSync(
+          join(this.frameDirectory(runtime.sessionId), file),
+          image.toJPEG(82),
+          {
+            flag: "wx",
+          },
+        );
+        const frame: AmbientFrame = {
+          id: randomUUID(),
+          sessionId: runtime.sessionId,
+          displayId: source.id,
+          displayName: source.name,
+          file,
+          capturedAt: new Date().toISOString(),
+          width: size.width,
+          height: size.height,
+          excluded: false,
+        };
+        this.store.putAmbientFrame(frame);
+      }
+    } catch (error) {
+      this.recordEvent(
+        "error",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+
+  private recordEvent(kind: AmbientEvent["kind"], detail?: string) {
+    if (!this.runtime) return;
+    this.store.putAmbientEvent({
+      id: randomUUID(),
+      sessionId: this.runtime.sessionId,
+      at: new Date().toISOString(),
+      kind,
+      detail,
+    });
+  }
+
+  private assertActive(sessionId: string) {
+    if (!this.runtime || this.runtime.sessionId !== sessionId)
+      throw new Error("全天记录会话已停止");
+    return this.runtime;
+  }
+
+  private audioPath(sessionId: string) {
+    const session = this.store.ambientSession(sessionId);
+    return join(
+      this.rootDirectory(session.settings, false),
+      "audio",
+      sessionId,
+    );
+  }
+
+  private audioDirectory(sessionId: string) {
+    const directory = this.audioPath(sessionId);
+    mkdirSync(directory, { recursive: true });
+    return directory;
+  }
+
+  private framePath(sessionId: string) {
+    const session = this.store.ambientSession(sessionId);
+    return join(
+      this.rootDirectory(session.settings, false),
+      "frames",
+      sessionId,
+    );
+  }
+
+  private frameDirectory(sessionId: string) {
+    const directory = this.framePath(sessionId);
+    mkdirSync(directory, { recursive: true });
+    return directory;
+  }
+
+  private rootDirectory(settings?: AmbientSettings, create = true) {
+    const configured =
+      settings?.storageDirectory?.trim() ??
+      this.settings().ambient?.storageDirectory?.trim();
+    const directory = configured || join(this.library(), "ambient");
+    if (create) mkdirSync(directory, { recursive: true });
+    return directory;
+  }
+
+  private removeIfExists(path: string) {
+    try {
+      if (existsSync(path)) unlinkSync(path);
+    } catch {
+      /* The next cleanup can retry a file on a temporarily unavailable path. */
+    }
+  }
+}
+
+function redact(
+  image: Electron.NativeImage,
+  displayId: string,
+  regions: AmbientSettings["redactedRegions"],
+) {
+  const matching = regions.filter((region) => region.displayId === displayId);
+  if (!matching.length) return image;
+  const size = image.getSize();
+  const bitmap = Buffer.from(image.toBitmap());
+  for (const region of matching) {
+    const left = Math.max(0, Math.floor(region.x * size.width));
+    const top = Math.max(0, Math.floor(region.y * size.height));
+    const right = Math.min(
+      size.width,
+      Math.ceil((region.x + region.width) * size.width),
+    );
+    const bottom = Math.min(
+      size.height,
+      Math.ceil((region.y + region.height) * size.height),
+    );
+    for (let y = top; y < bottom; y++)
+      for (let x = left; x < right; x++) {
+        const offset = (y * size.width + x) * 4;
+        bitmap[offset] = 0;
+        bitmap[offset + 1] = 0;
+        bitmap[offset + 2] = 0;
+        bitmap[offset + 3] = 255;
+      }
+  }
+  return nativeImage.createFromBitmap(bitmap, size);
+}

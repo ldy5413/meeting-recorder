@@ -1,0 +1,668 @@
+import { useEffect, useMemo, useState } from "react";
+import type { Request, State, Meeting } from "../shared/types";
+import type {
+  AmbientTimelineData,
+  AmbientTimelineBlock,
+  AmbientCandidateStatus,
+  AmbientCaptureStatus,
+} from "../shared/ambient";
+import {
+  activityCalendar,
+  type Activity,
+  type ActivityKind,
+} from "../shared/ambient-calendar";
+import type { MessageKey } from "../shared/messages";
+import { Icon, PageHeading } from "./AppShell";
+import { t, useUiLanguage, localizeMessage } from "./i18n";
+
+type Run = (request: Request) => Promise<any>;
+const labels: Record<ActivityKind, MessageKey> = {
+  active: "本机操作",
+  quiet: "本机无近期输入",
+  call: "通话",
+  pause: "手动暂停",
+  excluded: "已排除",
+  idle: "空闲",
+  locked: "锁屏",
+  unknown: "活动未知",
+  still: "画面基本静止",
+  changed: "屏幕变化",
+  error: "采集异常",
+  candidate: "会议候选",
+  meeting: "会议",
+};
+const statuses: Record<AmbientCaptureStatus, MessageKey> = {
+  off: "采集已停止",
+  starting: "等待设备",
+  recording: "正在采集",
+  paused: "手动暂停",
+  idle: "空闲",
+  locked: "锁屏",
+  excluded: "已排除",
+  error: "采集异常",
+  stopping: "正在停止",
+};
+const candidateLabels: Record<AmbientCandidateStatus, MessageKey> = {
+  candidate: "待确认",
+  ended: "已结束",
+  ignored: "已忽略",
+  interrupted: "已中断",
+  confirmed: "已确认",
+  promoted: "已提升为会议",
+};
+const sections = {
+  timeline: "时间线",
+  accomplishments: "完成事项",
+  todos: "待办",
+  blockers: "阻塞",
+  meetings: "会议",
+  limitations: "限制说明",
+} as const;
+const fields = Object.keys(sections) as (keyof typeof sections)[];
+const day = (value: Date) => value.toLocaleDateString("sv-SE");
+const time = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
+function shift(date: string, n: number) {
+  const d = new Date(`${date}T12:00:00`);
+  d.setDate(d.getDate() + n);
+  return day(d);
+}
+function duration(ms: number) {
+  if (ms > 0 && ms < 60000) return t("不足 1 分钟");
+  const m = Math.round(ms / 60000);
+  return m < 60
+    ? t("{p0} 分钟", { p0: m })
+    : t("{p0} 小时 {p1} 分钟", { p0: Math.floor(m / 60), p1: m % 60 });
+}
+function period(a: Activity) {
+  return time(a.start) + (a.end > a.start ? ` – ${time(a.end)}` : "");
+}
+function title(a: Activity) {
+  if (a.kind === "meeting") return a.title!;
+  if (a.kind === "call") return t("检测到双向通话");
+  if (a.kind !== "active") return t(labels[a.kind]);
+  if (a.apps)
+    return t(a.apps.length > 1 ? "切换应用 · {p0}" : "多个窗口 · {p0}", {
+      p0: a.apps.join(" / "),
+    });
+  if (a.title) return a.title;
+  if (!a.app) return t("本机操作");
+  const p = { p0: a.app };
+  if (
+    /^(orca|code|cursor|devenv|pycharm64|windowsterminal|powershell|idea64)$/i.test(
+      a.app,
+    )
+  )
+    return t("开发工具 · {p0}", p);
+  if (/^(msedge|chrome|firefox|brave|arc)$/i.test(a.app))
+    return t("在 {p0} 中查看网页", p);
+  if (
+    /^(slack|ms-teams|teams|wechat|weixin|outlook|lark|discord)$/i.test(a.app)
+  )
+    return t("在 {p0} 中沟通", p);
+  if (/^(winword|excel|powerpnt|wps|notion|onenote)$/i.test(a.app))
+    return t("在 {p0} 中处理文档", p);
+  return t("使用 {p0}", p);
+}
+function tone(kind: ActivityKind) {
+  if (kind === "active") return "local";
+  if (["meeting", "call", "candidate"].includes(kind)) return "call";
+  return kind === "changed" ? "changes" : "rest";
+}
+function markdown(value: string) {
+  return value
+    .replace(/[\\`*_{}[\]()#+\-.!|><]/g, "\\$&")
+    .replace(/[\r\n]+/g, " ");
+}
+function report(data: AmbientTimelineData, activities: Activity[]) {
+  const lines = [
+    `# ${t("全天工作记录")} · ${data.date}`,
+    "",
+    `## ${t("活动日历")}`,
+    "",
+    ...activities.map(
+      (a) =>
+        `- ${period(a)} · ${markdown(title(a))}${a.app ? ` · ${markdown(a.app)}` : ""}`,
+    ),
+  ];
+  const summary = data.summary?.content;
+  if (summary) {
+    lines.push("", `## ${t("每日总结")}`, "", markdown(summary.overview));
+    for (const key of fields)
+      if (summary[key].length)
+        lines.push(
+          "",
+          `### ${t(sections[key])}`,
+          ...summary[key].map((s) => `- ${markdown(s)}`),
+        );
+  }
+  return lines.join("\n") + "\n";
+}
+
+function EvidencePicker({
+  items,
+  images,
+  run,
+  refresh,
+}: {
+  items: AmbientTimelineBlock[];
+  images: boolean;
+  run: Run;
+  refresh: () => void;
+}) {
+  const [index, setIndex] = useState(0);
+  const [missing, setMissing] = useState("");
+  const i = Math.min(index, items.length - 1);
+  const item = items[i];
+  if (!item) return null;
+  const { frame, audio, transcript } = item;
+  const move = (d: number) => setIndex(i + d);
+  return (
+    <section className="day-evidence">
+      <div className="day-row">
+        <strong>
+          {t(images ? "截图" : "音频片段")} · {items.length}
+        </strong>
+        <button
+          disabled={!i}
+          aria-label={t(images ? "上一张截图" : "上个片段")}
+          onClick={() => move(-1)}
+        >
+          ‹
+        </button>
+        <select
+          aria-label={t(images ? "选择截图" : "选择音频")}
+          value={i}
+          onChange={(e) => setIndex(Number(e.target.value))}
+        >
+          {items.map((b, n) => (
+            <option value={n} key={b.id}>
+              {new Date(b.startedAt).toTimeString().slice(0, 8)}{" "}
+              {b.frame?.displayName ??
+                b.audio?.activity?.title ??
+                b.audio?.activity?.app}
+              {b.transcript?.text ? " · T" : ""}
+            </option>
+          ))}
+        </select>
+        <button
+          disabled={i === items.length - 1}
+          aria-label={t(images ? "下一张截图" : "下个片段")}
+          onClick={() => move(1)}
+        >
+          ›
+        </button>
+      </div>
+      {frame &&
+        (missing === item.id ? (
+          <p className="muted">{t("画面已过期或不可用")}</p>
+        ) : (
+          <img
+            key={item.id}
+            className="ambient-frame-preview"
+            src={`meeting://ambient-frames/${frame.sessionId}/${frame.file}`}
+            onError={() => setMissing(item.id)}
+            alt={`${frame.displayName} ${time(Date.parse(frame.capturedAt))}`}
+          />
+        ))}
+      {audio && (
+        <audio
+          key={item.id}
+          controls
+          preload="none"
+          src={`meeting://ambient-audio/${audio.sessionId}/${audio.file}`}
+        />
+      )}
+      {transcript && (
+        <div className="day-transcript">
+          <strong>
+            {t(
+              transcript.status === "failed"
+                ? "环境转写失败"
+                : transcript.status === "queued"
+                  ? "排队中"
+                  : transcript.status === "running"
+                    ? "进行中"
+                    : transcript.status === "cancelled"
+                      ? "已取消"
+                      : "机器转写 · 未核对",
+            )}
+          </strong>
+          <p>{transcript.text || transcript.error || "—"}</p>
+          {transcript.status === "failed" && (
+            <button
+              onClick={() =>
+                void run({ op: "ambient.transcript.retry", id: transcript.id })
+                  .then(refresh)
+                  .catch(() => {})
+              }
+            >
+              {t("重试")}
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ActivityDetails({
+  activity: a,
+  state,
+  run,
+  refresh,
+  openMeeting,
+}: {
+  activity: Activity;
+  state: State;
+  run: Run;
+  refresh: () => void;
+  openMeeting: (m: Meeting) => void;
+}) {
+  const block = a.evidence[0];
+  const meeting = state.meetings.find(
+    (m) => m.id === block.meetingId && !m.deletedAt,
+  );
+  const paused = ["pause", "idle", "locked", "excluded"].includes(a.kind);
+  return (
+    <aside
+      className="day-detail"
+      data-tone={tone(a.kind)}
+      aria-label={t("活动详情")}
+    >
+      <div className="day-row">
+        <span className="day-tag">{t(labels[a.kind])}</span>
+        <time>{period(a)}</time>
+      </div>
+      <h2>{title(a)}</h2>
+      {a.app && <b>{a.app}</b>}
+      <p className="muted">
+        {paused
+          ? t("此时段暂停采集，未保存音频或截图。")
+          : a.kind === "quiet"
+            ? t("没有近期键鼠输入，可能在阅读或等待后台任务。")
+            : ["unknown", "changed", "still"].includes(a.kind)
+              ? t(
+                  "旧版没有输入记录，画面变化可能来自后台或远程操作，不计入本机操作。",
+                )
+              : a.kind === "active"
+                ? t("根据前台应用和近期输入估算，不代表实际工时。")
+                : block.candidate
+                  ? t("候选状态：{p0}", {
+                      p0: t(candidateLabels[block.candidate.status]),
+                    })
+                  : block.event?.detail || ""}
+      </p>
+      {meeting && (
+        <button onClick={() => openMeeting(meeting)}>
+          {t("打开关联会议")}
+        </button>
+      )}
+      <EvidencePicker
+        items={a.evidence.filter((b) => b.frame)}
+        images
+        run={run}
+        refresh={refresh}
+      />
+      <EvidencePicker
+        items={a.evidence.filter((b) => b.audio)}
+        images={false}
+        run={run}
+        refresh={refresh}
+      />
+    </aside>
+  );
+}
+
+export function AmbientWorkspace({
+  state,
+  run,
+  settings,
+  openMeeting,
+}: {
+  state: State;
+  run: Run;
+  settings: () => void;
+  openMeeting: (m: Meeting) => void;
+}) {
+  const locale = useUiLanguage();
+  const [today, setToday] = useState(day(new Date()));
+  const [chosen, setDate] = useState<string>();
+  const date = chosen ?? today;
+  const [result, setResult] = useState<AmbientTimelineData>();
+  const data = result?.date === date ? result : undefined;
+  const [selected, setSelected] = useState<string>();
+  const [error, setError] = useState("");
+  const [refreshKey, update] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const refresh = () => update((k) => k + 1);
+  const status = state.ambient?.status ?? "off";
+  useEffect(() => {
+    let cancelled = false;
+    let loading = false;
+    const load = async () => {
+      if (loading) return;
+      loading = true;
+      try {
+        const next = await run({ op: "ambient.timeline.get", date });
+        if (!cancelled) {
+          setResult(next);
+          setError("");
+        }
+      } catch (e) {
+        if (!cancelled) setError((e as Error).message);
+      } finally {
+        loading = false;
+      }
+    };
+    void load();
+    const timer = setInterval(() => {
+      setToday(day(new Date()));
+      if (!document.hidden && date === today) void load();
+    }, 30000);
+    const visible = () => {
+      if (!document.hidden) {
+        setToday(day(new Date()));
+        void load();
+      }
+    };
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, [date, today, refreshKey, status]);
+  const activities = useMemo(
+    () => activityCalendar(data?.blocks ?? []),
+    [data],
+  );
+  const current =
+    activities.find((a) => a.id === selected) ?? activities.at(-1);
+  useEffect(() => {
+    if (!current || selected) return;
+    const card = document.getElementById(`activity-${current.id}`);
+    const agenda = card?.parentElement;
+    if (card && agenda)
+      agenda.scrollTop =
+        card.offsetTop + card.offsetHeight - agenda.clientHeight;
+  }, [current?.id, selected]);
+  const first = new Date(`${date}T00:00:00`).getTime();
+  const hour = 3600000;
+  const from = activities.length
+    ? first + Math.floor((activities[0].start - first) / hour) * hour
+    : first;
+  const ticks = Math.max(
+    1,
+    Math.ceil((Math.max(...activities.map((a) => a.end)) - from) / hour),
+  );
+  const to = from + ticks * hour;
+  const steps = Math.min(6, ticks);
+  const lane = (a: Activity) =>
+    a.kind === "meeting" || a.kind === "candidate" ? a.kind : "activity";
+  const lanes = [...new Set(activities.map(lane))];
+  const pick = (id: string) => {
+    setSelected(id);
+    document
+      .getElementById(`activity-${id}`)
+      ?.scrollIntoView({ block: "nearest" });
+  };
+  const selectDate = (value: string) => {
+    if (value) {
+      setDate(value === today ? undefined : value);
+      setSelected(undefined);
+    }
+  };
+  const change = (request: Request) => {
+    setBusy(true);
+    void run(request)
+      .then(refresh)
+      .catch(() => {})
+      .finally(() => setBusy(false));
+  };
+  const summary = data?.summary?.content;
+  return (
+    <>
+      <PageHeading
+        title={t("全天工作台")}
+        description={t("本地整理 · 每 30 秒更新")}
+      >
+        <span className="day-status" role="status">
+          <Icon name={status === "recording" ? "wave" : "clock"} />
+          {t(statuses[status])}
+        </span>
+        {state.ambient?.sessionId && (
+          <button
+            disabled={busy || status === "stopping"}
+            onClick={() =>
+              change({
+                op: status === "paused" ? "ambient.resume" : "ambient.pause",
+              })
+            }
+          >
+            {t(status === "paused" ? "恢复记录" : "暂停记录")}
+          </button>
+        )}
+        <button onClick={settings}>{t("采集设置")}</button>
+      </PageHeading>
+      <div className="ambient-workspace content-container">
+        <div className="day-panel">
+          <div className="day-row day-bar">
+            <button
+              aria-label={t("前一天")}
+              onClick={() => selectDate(shift(date, -1))}
+            >
+              ‹
+            </button>
+            <input
+              type="date"
+              aria-label={t("日期")}
+              value={date}
+              onChange={(e) => selectDate(e.target.value)}
+            />
+            <button
+              aria-label={t("后一天")}
+              onClick={() => selectDate(shift(date, 1))}
+            >
+              ›
+            </button>
+            <button onClick={() => selectDate(today)}>{t("今天")}</button>
+            <button className="day-refresh" onClick={refresh}>
+              {t("刷新")}
+            </button>
+            <button
+              disabled={busy || !data}
+              onClick={() =>
+                data &&
+                change({
+                  op: "ambient.export",
+                  date,
+                  content: report(data, activities),
+                })
+              }
+            >
+              {t("导出 Markdown")}
+            </button>
+          </div>
+          <div className="day-week">
+            {Array.from({ length: 7 }, (_, i) => {
+              const key = shift(
+                date,
+                i - ((new Date(`${date}T12:00:00`).getDay() + 6) % 7),
+              );
+              const d = new Date(`${key}T12:00:00`);
+              return (
+                <button
+                  key={key}
+                  aria-pressed={key === date}
+                  title={key}
+                  onClick={() => selectDate(key)}
+                >
+                  <span>
+                    {d.toLocaleDateString(locale, { weekday: "short" })}
+                  </span>
+                  <b>{d.getDate()}</b>
+                </button>
+              );
+            })}
+          </div>
+          {!!activities.length && (
+            <>
+              <div
+                className="day-scale"
+                aria-label={t("全天时间线")}
+                style={{ height: 22 * lanes.length }}
+              >
+                {Array.from({ length: steps + 1 }, (_, i) => {
+                  const tick = Math.round((i * ticks) / steps);
+                  return (
+                    <time key={i} style={{ left: `${(tick / ticks) * 100}%` }}>
+                      {time(from + tick * hour)}
+                    </time>
+                  );
+                })}
+                {activities.map((a) => (
+                  <button
+                    key={a.id}
+                    data-tone={tone(a.kind)}
+                    title={`${period(a)} · ${title(a)}`}
+                    aria-label={`${period(a)} · ${title(a)}`}
+                    aria-pressed={a === current}
+                    onClick={() => pick(a.id)}
+                    style={{
+                      top: 22 * lanes.indexOf(lane(a)),
+                      left: `${(100 * (a.start - from)) / (to - from)}%`,
+                      width: `${(100 * (a.end - a.start)) / (to - from)}%`,
+                    }}
+                  />
+                ))}
+              </div>
+              <div className="day-row day-legend">
+                {[...new Set(activities.map((a) => a.kind))].map((kind) => {
+                  const total = activities
+                    .filter((a) => a.kind === kind)
+                    .reduce((sum, a) => sum + a.end - a.start, 0);
+                  return (
+                    <span key={kind} data-tone={tone(kind)}>
+                      <i />
+                      {t(labels[kind])} {total > 0 && <b>{duration(total)}</b>}
+                    </span>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+        {error && <p role="alert">{localizeMessage(error)}</p>}
+        <div className="day-row day-heading">
+          <h2>{t("活动日历")}</h2>
+          <small>{t("{p0} 个时段", { p0: activities.length })}</small>
+        </div>
+        {current ? (
+          <div className="day-layout">
+            <div className="day-agenda" aria-label={t("活动日历")}>
+              {activities.map((a) => {
+                const excerpt = a.evidence.find((b) => b.transcript?.text)
+                  ?.transcript?.text;
+                const cover = a.evidence.find((b) => b.frame)?.frame;
+                return (
+                  <button
+                    id={`activity-${a.id}`}
+                    key={a.id}
+                    data-tone={tone(a.kind)}
+                    className="day-card"
+                    aria-pressed={a === current}
+                    onClick={() => setSelected(a.id)}
+                  >
+                    <time>
+                      {time(a.start)}
+                      {a.end > a.start && <small>{time(a.end)}</small>}
+                    </time>
+                    <span className="day-copy">
+                      <strong>{title(a)}</strong>
+                      <small>
+                        {[
+                          a.app,
+                          a.end > a.start ? duration(a.end - a.start) : null,
+                          a.kind === "active" ? t("本机操作") : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </small>
+                      {excerpt && (
+                        <span>
+                          {t("机器转写 · 未核对")} · {excerpt.slice(0, 90)}
+                        </span>
+                      )}
+                    </span>
+                    {cover && tone(a.kind) !== "rest" && (
+                      <img
+                        alt=""
+                        loading="lazy"
+                        onError={(e) => (e.currentTarget.hidden = true)}
+                        src={`meeting://ambient-frames/${cover.sessionId}/${cover.file}`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <ActivityDetails
+              key={current.id}
+              activity={current}
+              state={state}
+              run={run}
+              refresh={refresh}
+              openMeeting={openMeeting}
+            />
+          </div>
+        ) : (
+          <section className="day-empty">
+            <Icon name="clock" />
+            <h3>{data ? t("这一天还没有记录") : t("加载中")}</h3>
+            <p className="muted">{t("新活动会自动出现在这里。")}</p>
+          </section>
+        )}
+        <section className="day-panel day-report">
+          <div className="day-row">
+            <h2>{t("每日总结")}</h2>
+            <button
+              disabled={!data || busy || !activities.length}
+              onClick={() =>
+                change({ op: "ambient.dailySummary.generate", date })
+              }
+            >
+              {t("生成 / 更新")}
+            </button>
+          </div>
+          <small>
+            {t(
+              "本地日历无需联网。生成日报会向分析服务发送时段信息和会议内容，不发送截图、窗口标题或音频。",
+            )}{" "}
+            {t(
+              state.settings.ambient?.shareTranscripts
+                ? "已允许发送环境转写摘录。"
+                : "未发送环境转写正文。",
+            )}
+          </small>
+          {summary && (
+            <>
+              <p>{summary.overview}</p>
+              {fields.map((key) =>
+                summary[key].length ? (
+                  <div key={key}>
+                    <h3>{t(sections[key])}</h3>
+                    <ul>
+                      {summary[key].map((s, i) => (
+                        <li key={i}>{s}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null,
+              )}
+            </>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}

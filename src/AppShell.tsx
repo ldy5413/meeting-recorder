@@ -2,7 +2,8 @@ import { t } from "./i18n";
 import type { ReactNode } from "react";
 import type { State } from "../shared/types";
 
-export type Page = "library" | "meeting" | "tracking" | "ask" | "settings";
+export type Page =
+  "library" | "ambient" | "meeting" | "tracking" | "ask" | "settings";
 export function Icon({ name }: { name: string }) {
   const paths: Record<string, string> = {
     palette:
@@ -97,6 +98,14 @@ export function Sidebar({
           <Icon name="library" />
           {t("会议库")}
           <span className="count num">{state.meetings.length}</span>
+        </button>
+        <button
+          className={`nav-item ${page === "ambient" ? "active" : ""}`}
+          aria-current={page === "ambient" ? "page" : undefined}
+          onClick={() => navigate("ambient")}
+        >
+          <Icon name="clock" />
+          {t("全天工作台")}
         </button>
         <button
           className={`nav-item ${page === "tracking" ? "active" : ""}`}
@@ -196,6 +205,7 @@ export function WorkspaceHeader({
     meeting: t("会议详情"),
     tracking: t("项目追踪"),
     ask: t("有据问答"),
+    ambient: t("全天工作台"),
     settings: t("设置"),
   };
   return (

@@ -21,7 +21,7 @@ import { LanguageSettings } from "./LanguageSettings";
 import { labelsFor } from "../shared/language";
 import { speakerCount, speakerIds } from "../shared/speakers";
 import type { AnalysisSection, AnalysisTemplate } from "../shared/types";
-import React, { useEffect, useRef, useState } from "react";
+import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type {
   Bridge,
@@ -35,7 +35,14 @@ import type {
   VisualFrame,
 } from "../shared/types";
 import { useRecording } from "./useRecording";
+import { useAmbientRecording } from "./useAmbientRecording";
 import { RecordingSettings } from "./RecordingSettings";
+import { AmbientSettingsPanel } from "./AmbientSettings";
+const AmbientWorkspace = lazy(() =>
+  import("./AmbientWorkspace").then((module) => ({
+    default: module.AmbientWorkspace,
+  })),
+);
 import { RecordPanel } from "./RecordPanel";
 import { VideoPanel } from "./VideoPanel";
 import { MediaFiles } from "./MediaFiles";
@@ -293,6 +300,7 @@ function App() {
     );
     return () => clearInterval(timer);
   }, []);
+  useAmbientRecording(api, setError);
   const recording = useRecording(api, state, refresh, setError, setNotice);
   const {
     recordState,
@@ -413,6 +421,8 @@ function App() {
     }
   };
   const run = async (r: Request) => {
+    if (r.op === "ambient.timeline.get" || r.op === "ambient.summary")
+      return api.invoke(r);
     const generation = navigationGeneration.current;
     setError("");
     pendingRequests.current++;
@@ -594,6 +604,26 @@ function App() {
               <button onClick={() => setError("")}>×</button>
             </div>
           )}
+          {activeState.ambientCandidate &&
+            ["candidate", "ended"].includes(
+              activeState.ambientCandidate.status,
+            ) &&
+            page !== "settings" && (
+              <div role="alert" className="alert">
+                {t("可能进入会议")} · {t("检测信号")}：
+                {activeState.ambientCandidate.signals.join(", ")}
+                <button onClick={() => navigate("settings")}>
+                  {t("确认并创建会议")}
+                </button>
+                <button
+                  onClick={() =>
+                    void run({ op: "ambient.candidate.ignore" }).catch(() => {})
+                  }
+                >
+                  {t("忽略候选")}
+                </button>
+              </div>
+            )}
           {notice && (
             <div role="status" className="alert">
               {localizeMessage(notice ?? "")}
@@ -716,6 +746,19 @@ function App() {
               ask={() => navigate("ask")}
             />
           )}
+          {page === "ambient" && (
+            <Suspense fallback={<p className="muted">{t("加载中")}</p>}>
+              <AmbientWorkspace
+                state={activeState}
+                run={run}
+                settings={() => {
+                  setSettingsTab("ambient");
+                  navigate("settings");
+                }}
+                openMeeting={openMeeting}
+              />
+            </Suspense>
+          )}
           {page === "tracking" && (
             <ProjectTracking
               state={activeState}
@@ -759,6 +802,11 @@ function App() {
                   {[
                     ["services", "shield", t("服务与权限")],
                     ["recording", "mic", t("录制与防忘停")],
+                    [
+                      "ambient",
+                      "clock",
+                      uiLocale() === "en" ? "Ambient work log" : "全天工作记录",
+                    ],
                     ["templates", "template", t("分析模板")],
                     ["appearance", "palette", t("外观")],
                     ["language", "language", t("语言")],
@@ -781,6 +829,8 @@ function App() {
                     <TemplateManager templates={state.templates} run={run} />
                   ) : settingsTab === "recording" ? (
                     <RecordingSettings state={state} run={run} />
+                  ) : settingsTab === "ambient" ? (
+                    <AmbientSettingsPanel state={state} run={run} />
                   ) : settingsTab === "appearance" ? (
                     <AppearanceSettings />
                   ) : settingsTab === "language" ? (

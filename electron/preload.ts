@@ -14,6 +14,14 @@ contextBridge.exposeInMainWorld("meeting", {
       ipcRenderer.removeListener("meeting:guard", handle);
     };
   },
+  onAmbientCommand: (listener) => {
+    const handle = (
+      _event: Electron.IpcRendererEvent,
+      command: Parameters<typeof listener>[0],
+    ) => listener(command);
+    ipcRenderer.on("ambient:command", handle);
+    return () => ipcRenderer.removeListener("ambient:command", handle);
+  },
   invoke: async (request: Request) => {
     const result = await ipcRenderer.invoke("meeting:request", request);
     if (!result.ok)

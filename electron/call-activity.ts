@@ -14,15 +14,19 @@ export class MeetingCallTracker {
   private quietSince?: number;
   private armed = false;
   private reported = false;
+  private startedReported = false;
 
   constructor(
     private onEnded: () => void,
     private onCancel: () => void,
+    private onStarted: () => void = () => {},
+    private onLost: () => void = () => {},
   ) {}
 
   reset() {
     const cancel = this.reported;
-    this.reported = this.armed = false;
+    if (this.startedReported) this.onLost();
+    this.reported = this.armed = this.startedReported = false;
     this.app = 0;
     this.lastSample = this.activeSince = this.quietSince = undefined;
     if (cancel) this.onCancel();
@@ -56,7 +60,13 @@ export class MeetingCallTracker {
       if (input && output) {
         this.app = active;
         this.activeSince ??= now;
-        if (now - this.activeSince >= 30_000) this.armed = true;
+        if (now - this.activeSince >= 30_000) {
+          this.armed = true;
+          if (!this.startedReported) {
+            this.startedReported = true;
+            this.onStarted();
+          }
+        }
       } else if (!this.armed) this.reset();
       return;
     }
@@ -73,13 +83,20 @@ export class MeetingCallTracker {
 export function watchMeetingCalls(
   onCallEnded: () => void,
   onCallResumed: () => void = () => {},
+  onCallStarted: () => void = () => {},
+  onCallLost: () => void = () => {},
 ): () => void {
   if (process.platform !== "win32" || !process.env.SystemRoot) return () => {};
   const shell = join(
     process.env.SystemRoot,
     "System32/WindowsPowerShell/v1.0/powershell.exe",
   );
-  const tracker = new MeetingCallTracker(onCallEnded, onCallResumed);
+  const tracker = new MeetingCallTracker(
+    onCallEnded,
+    onCallResumed,
+    onCallStarted,
+    onCallLost,
+  );
   let child;
   try {
     child = spawn(

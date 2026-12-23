@@ -16,6 +16,8 @@ export interface LocalAsrRequest {
   segments: Segment[];
   speakers: Record<string, string>;
   expectedSpeakers?: number;
+  speakersEnabled?: boolean;
+  ambient?: boolean;
   signal: AbortSignal;
   progress: (step: string) => void;
 }
@@ -138,6 +140,7 @@ export class LocalAsr implements LocalAsrRunner {
           keywords: request.keywords,
           segments: request.segments,
           speakers: request.speakers,
+          speakers_enabled: request.speakersEnabled ?? !request.ambient,
           expected_speakers: request.expectedSpeakers,
           // Leave capacity for FFmpeg during combined analysis. Only the Chinese
           // transcription path has been benchmarked with the larger thread pool.

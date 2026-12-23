@@ -23,11 +23,15 @@ def progress(step):
     )
 
 
-def verify_models(root, language, task):
+def verify_models(root, language, task, request_speakers=True):
     manifest = json.loads((root / "manifest.json").read_text("utf-8"))
-    required = {"campplus.onnx"}
+    required = set()
+    if task == "speakers" or (task == "transcribe" and request_speakers):
+        required.add("campplus.onnx")
     if task == "transcribe":
-        required.update(("silero.onnx", "segmentation.onnx"))
+        required.add("silero.onnx")
+        if request_speakers:
+            required.add("segmentation.onnx")
         if language == "zh":
             required.update(
                 (
@@ -137,20 +141,27 @@ def transcribe(request, models, wav, duration):
     import sherpa_onnx as sherpa
 
     threads, language = request["threads"], request["language"]
-    progress("本机识别说话人")
-    turns = diarize(
-        wav,
-        models,
-        threads,
-        embedding_model=models / "campplus.onnx",
-        progress=lambda step: progress("本机识别说话人 " + step.split()[-1]),
-    )
-    # Boundaries are acoustic observations. Reconciliation never guesses identity from text.
-    turn_segments = [{**t, "id": str(uuid.uuid4()), "text": "speech"} for t in turns]
-    resolved = resolve_speakers(wav, models, turn_segments, threads)
-    timeline = SpeakerTimeline(resolved["segments"])
-    del turns, turn_segments
-    gc.collect()
+    with_speakers = request.get("speakers_enabled", True)
+    progress("本机识别说话人" if with_speakers else "准备环境音频转写")
+    if with_speakers:
+        turns = diarize(
+            wav,
+            models,
+            threads,
+            embedding_model=models / "campplus.onnx",
+            progress=lambda step: progress("本机识别说话人 " + step.split()[-1]),
+        )
+        # Boundaries are acoustic observations. Reconciliation never guesses identity from text.
+        turn_segments = [
+            {**t, "id": str(uuid.uuid4()), "text": "speech"} for t in turns
+        ]
+        resolved = resolve_speakers(wav, models, turn_segments, threads)
+        timeline = SpeakerTimeline(resolved["segments"])
+        del turns, turn_segments
+        gc.collect()
+    else:
+        resolved = {"speaker_resolution": {"enabled": False}}
+        timeline = SpeakerTimeline([])
     progress("加载中文转写模型" if language == "zh" else "加载英文转写模型")
     if language == "zh":
         qwen = models / "qwen3"
@@ -297,7 +308,12 @@ def run(request):
         raise ValueError("Invalid thread count")
     models, wav = Path(request["models"]).resolve(), Path(request["audio"]).resolve()
     progress("校验本地语音模型")
-    verify_models(models, request["language"], request["task"])
+    verify_models(
+        models,
+        request["language"],
+        request["task"],
+        request.get("speakers_enabled", True),
+    )
     with wave.open(str(wav), "rb") as source:
         if (source.getnchannels(), source.getsampwidth(), source.getframerate()) != (
             1,

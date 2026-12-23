@@ -1,5 +1,11 @@
 import { z } from "zod";
 import {
+  AmbientSettingsSchema,
+  type AmbientCandidate,
+  type AmbientPromotion,
+  type AmbientState,
+} from "./ambient";
+import {
   GuardSettingsSchema,
   GuardViewSchema,
   type GuardControl,
@@ -202,6 +208,7 @@ export interface Meeting {
   segments: Segment[];
   speakers: Record<string, string>;
   analyses: Analysis[];
+  ambientSource?: AmbientPromotion;
 }
 export interface Project {
   context?: MeetingContext;
@@ -278,6 +285,7 @@ export interface Job {
 /** A job as sent to the renderer; job.get returns the stored job in full. */
 export type JobView = Omit<Job, "snapshot" | "checkpoint" | "visualSnapshot">;
 export const SettingsSchema = z.object({
+  ambient: AmbientSettingsSchema.optional(),
   recordingGuard: GuardSettingsSchema.optional(),
   asrMode: z.enum(["local", "remote"]).optional(),
   uiLanguage: UiLanguageSchema.optional(),
@@ -319,6 +327,9 @@ export interface State {
   records: RecordItem[];
   jobs: JobView[];
   settings: Settings & { hasKey: boolean; hasAsrKey: boolean };
+  ambient?: AmbientState;
+  ambientCandidate?: AmbientCandidate;
+  ambientDailySummary?: import("./ambient").AmbientDailySummary;
   // Identifies this snapshot; state.changed compares it with the current one.
   revision: string;
 }
@@ -436,6 +447,61 @@ export const RequestSchema = z.discriminatedUnion("op", [
     interrupted: z.boolean().optional(),
   }),
   z.object({ op: z.literal("screen.recover"), id: Id }),
+  z.object({ op: z.literal("ambient.start") }),
+  z.object({ op: z.literal("ambient.stop") }),
+  z.object({ op: z.literal("ambient.pause") }),
+  z.object({ op: z.literal("ambient.resume") }),
+  z.object({ op: z.literal("ambient.summary") }),
+  z.object({ op: z.literal("ambient.candidate.ignore") }),
+  z.object({ op: z.literal("ambient.candidate.confirm") }),
+  z.object({ op: z.literal("ambient.transcript.retry"), id: Id }),
+  z.object({
+    op: z.literal("ambient.dailySummary.generate"),
+    date: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
+  }),
+  z.object({
+    op: z.literal("ambient.dailySummary.get"),
+    date: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
+  }),
+  z.object({
+    op: z.literal("ambient.timeline.get"),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  }),
+  z.object({
+    op: z.literal("ambient.export"),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    content: z.string().max(2_000_000),
+  }),
+  z.object({
+    op: z.literal("ambient.audio.start"),
+    sessionId: Id,
+    sampleRate: z.number().int().min(8000).max(96000),
+  }),
+  z.object({
+    op: z.literal("ambient.audio.chunk"),
+    sessionId: Id,
+    seq: z.number().int().min(0),
+    startedAt: z.string().datetime({ offset: true }),
+    endedAt: z.string().datetime({ offset: true }),
+    data: z.instanceof(Uint8Array),
+  }),
+  z.object({
+    op: z.literal("ambient.audio.vad"),
+    sessionId: Id,
+    vad: z.enum(["speech", "silence", "unknown"]),
+  }),
+  z.object({
+    op: z.literal("ambient.audio.error"),
+    sessionId: Id,
+    message: z.string().trim().min(1).max(1000),
+  }),
+  z.object({ op: z.literal("ambient.audio.stop"), sessionId: Id }),
   z.object({
     op: z.literal("record.start"),
     id: Id,
@@ -522,7 +588,15 @@ export interface Bridge {
   onGuardControl?: (
     listener: (id: string, control: GuardControl) => void,
   ) => () => void;
+  onAmbientCommand?: (
+    listener: (command: AmbientCommand) => void,
+  ) => () => void;
 }
+export type AmbientCommand =
+  | { action: "start"; sessionId: string }
+  | { action: "stop" }
+  | { action: "pause" }
+  | { action: "resume" };
 
 export type MediaFileKind = "original" | "microphone" | "system" | "pending";
 export interface MediaLocation {
