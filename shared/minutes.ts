@@ -7,6 +7,13 @@ import type {
   MinutesSection,
 } from "./types";
 import { MinutesContentSchema } from "./types";
+import { translate } from "./messages";
+
+export const resolutionLabels = {
+  pending: "待确认",
+  corrected: "本版纪要已复核",
+  disagreement: "保留不同意见",
+} as const;
 
 export function minutesPoints(
   content: MinutesContent,
@@ -87,5 +94,28 @@ export function minutesMarkdown(minutes: MeetingMinutes, links = false) {
     `- ${p.text}${links ? ` ${p.sourceIndices.map((i) => `[${i + 1}](#claim-${i})`).join(" ")}` : ""}`;
   const section = (s: MinutesSection, level: number): string =>
     `${"#".repeat(level)} ${s.title}\n\n${s.items.map(point).join("\n")}\n\n${s.children.map((c) => section(c, level + 1)).join("\n")}`;
-  return `${minutes.content.overview.map(point).join("\n\n")}\n\n${minutes.content.sections.map((s) => section(s, 3)).join("\n")}`;
+  const locale = minutes.language.locale.startsWith("zh") ? "zh-CN" : "en";
+  const pending = minutes.resolutions?.filter(
+    (r) => r.status === "pending",
+  ).length;
+  const notice = pending
+    ? `**${translate(locale, "已完成，有 {p0} 项待确认", { p0: pending })}**\n\n`
+    : "";
+  const reviews =
+    minutes.resolutions
+      ?.map((r) => {
+        const label = translate(locale, resolutionLabels[r.status]);
+        const source = links
+          ? ` · [${translate(locale, "原始详细分析")} ${r.sourceIndex + 1}](#claim-${r.sourceIndex})`
+          : "";
+        const quotes = r.evidence
+          .map(
+            (e) =>
+              `\n> ${e.quote.replace(/\n/g, "\n> ")}${links ? ` [↗](#s-${e.segmentId})` : ""}`,
+          )
+          .join("");
+        return `\n\n**${label}${source}** ${r.text}${quotes}`;
+      })
+      .join("") ?? "";
+  return `${notice}${minutes.content.overview.map(point).join("\n\n")}\n\n${minutes.content.sections.map((s) => section(s, 3)).join("\n")}${reviews}`;
 }

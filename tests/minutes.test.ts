@@ -1198,6 +1198,237 @@ test("a supplement cites only direct topic evidence and keeps the original gap i
   );
 });
 
+for (const status of [
+  "corrected",
+  "disagreement",
+  "pending",
+  "invalid",
+  "rejected",
+] as const) {
+  test(`conflicting numeric reviews reconcile with transcript evidence: ${status}`, async (t) => {
+    const { store, meeting, analysis, service } = fixture();
+    t.after(() => store.close());
+    const source = {
+      ...meeting.segments[0],
+      id: randomUUID(),
+      start: 10,
+      end: 12,
+      text: "建议延迟控制在四五毫秒以内",
+    };
+    const extra = {
+      ...source,
+      id: randomUUID(),
+      start: 12,
+      end: 15,
+      speaker: status === "disagreement" ? "speaker-2" : source.speaker,
+      text: "接口延迟建议上限为四毫秒",
+    };
+    meeting.segments.push(source, extra);
+    analysis.claims.push({
+      ...analysis.claims[0],
+      kind: "suggestion",
+      text: "延迟上限为4毫秒",
+      evidence: [{ segmentId: source.id, quote: source.text }],
+    });
+    store.put("meetings", meeting);
+    let rounds = 0,
+      reconciled = 0,
+      checked = 0,
+      verified = false;
+    const pending = status === "pending";
+    const text = pending
+      ? "建议限制延迟，具体上限待确认"
+      : status === "disagreement"
+        ? "延迟上限有分歧，分别建议四五毫秒和四毫秒"
+        : "建议接口延迟上限为4毫秒";
+    service.chat = async (_system, data: any) => {
+      let value;
+      if (data.minutesTask === "compose") {
+        value = draft();
+        value.sections[0].items.push({
+          text: analysis.claims[1].text,
+          sourceIndices: [1],
+        });
+      } else if (data.minutesTask === "support") {
+        value = {
+          reviews: data.proposed.map((p: any) => {
+            if (p.text === text) {
+              assert.ok(verified);
+              if (status === "disagreement") {
+                assert.deepEqual(p.facts[0].sourceSpeakers, [
+                  "speaker-1",
+                  "speaker-2",
+                ]);
+                assert.equal(p.facts[0].groupPerson, null);
+              }
+              assert.equal(
+                p.facts[0].evidence.some((e: any) => e.quote === extra.text),
+                !pending,
+              );
+              checked++;
+            }
+            return {
+              index: p.index,
+              supported: p.text !== analysis.claims[1].text,
+              reason: "原引文里的上限有歧义",
+            };
+          }),
+        };
+      } else if (data.minutesTask === "coverage") {
+        rounds++;
+        const fact = data.facts.find((f: any) => f.index === 1);
+        if (verified) {
+          assert.equal(fact.text, text);
+          assert.equal(fact.evidence[0].quote, source.text);
+          assert.equal(fact.resolution, status);
+          assert.deepEqual(data.gaps, []);
+        }
+        value = {
+          missing:
+            rounds === 1 || verified
+              ? []
+              : [{ sourceIndex: 1, reason: "应恢复4毫秒" }],
+        };
+      } else if (data.minutesTask === "revise")
+        value = { text: "上限为四五毫秒" };
+      else if (data.minutesTask === "reconcile") {
+        reconciled++;
+        assert.ok(data.candidates.some((s: any) => s.id === extra.id));
+        value = {
+          status:
+            status === "invalid" || status === "rejected"
+              ? "corrected"
+              : status,
+          text,
+          segmentIds: pending
+            ? []
+            : [status === "invalid" ? randomUUID() : extra.id],
+          edits: data.points.map((p: any) => ({ index: p.index, text })),
+        };
+      } else if (data.minutesTask === "verifyResolution") {
+        assert.equal(
+          data.evidence.some((e: any) => e.quote === extra.text),
+          !pending,
+        );
+        verified = status !== "rejected";
+        value = { supported: verified };
+      } else if (data.minutesTask === "supplement") value = { addition: null };
+      else return minutesFixture(data)!;
+      return { value, raw: JSON.stringify(value) };
+    };
+    const job = service.start(meeting.id, "synthesize");
+    await idle(service);
+    const result = store.activeMeeting(meeting.id);
+    const saved = store.get<Job>("jobs", job.id);
+    const minutes = currentMinutes(result);
+    assert.ok(reconciled > 0);
+    if (status === "invalid" || status === "rejected") {
+      assert.equal(saved.status, "failed");
+      assert.equal(minutes, undefined);
+      return;
+    }
+    assert.equal(saved.status, "complete", saved.error ?? "");
+    assert.equal(reconciled, 1);
+    assert.equal(checked, 1);
+    assert.equal(rounds, 3);
+    assert.deepEqual(result.analyses[0].claims, analysis.claims);
+    assert.deepEqual(
+      minutes!.content.sections[0].items.map((p) => p.text),
+      [point.text, text],
+    );
+    assert.equal(minutes!.resolutions?.[0].status, status);
+    for (const scope of ["minutes", "full"] as const) {
+      const md = markdown(result, analysis.id, undefined, { scope });
+      assert.ok(md.includes(text));
+      assert.ok(md.includes(pending ? "待确认" : extra.text));
+    }
+  });
+}
+
+test("a disputed correction falls back once, merges duplicates and keeps review metadata through restore", async (t) => {
+  const { root, store, meeting, analysis, service } = fixture();
+  t.after(() => store.close());
+  const original = "接口响应应在五秒内";
+  const corrected = "建议五秒内响应";
+  const pending = "建议限制响应时间，具体秒数待确认";
+  const extra = {
+    ...meeting.segments[0],
+    id: randomUUID(),
+    text: "接口响应时间还要确认。",
+  };
+  meeting.segments.push(extra);
+  analysis.claims[0] = {
+    ...analysis.claims[0],
+    kind: "suggestion",
+    text: original,
+  };
+  store.put("meetings", meeting);
+  const attempts: boolean[] = [];
+  const reviews: string[][] = [];
+  service.chat = async (_system, d: any) => {
+    let value;
+    if (d.minutesTask === "compose") {
+      const p = { text: original, sourceIndices: [0] };
+      value = {
+        overview: [p],
+        sections: [{ title: "接口", items: [p, p], children: [] }],
+      };
+    } else if (d.minutesTask === "support") {
+      reviews.push(d.proposed.map((p: any) => p.text));
+      value = {
+        reviews: d.proposed.map((p: any) => ({
+          index: p.index,
+          supported: p.text !== corrected,
+          reason: "秒数没有明确依据",
+        })),
+      };
+    } else if (d.minutesTask === "coverage") {
+      value = {
+        missing: !d.facts[0].resolution
+          ? [{ sourceIndex: 0, reason: "原话有歧义", conflict: true }]
+          : [],
+      };
+    } else if (d.minutesTask === "reconcile") {
+      const fallback = d.issues.pendingOnly;
+      attempts.push(fallback);
+      const text = fallback ? pending : corrected;
+      value = {
+        text,
+        status: fallback ? "pending" : "corrected",
+        segmentIds: [extra.id],
+        edits: d.points.map((p: any) => ({
+          index: p.index,
+          text: p.index === 2 ? null : text,
+        })),
+      };
+    } else if (d.minutesTask === "verifyResolution")
+      value = { supported: true };
+    else return minutesFixture(d)!;
+    return { value, raw: JSON.stringify(value) };
+  };
+  const job = service.start(meeting.id, "synthesize");
+  await idle(service);
+  const saved = store.get<Job>("jobs", job.id);
+  assert.equal(saved.status, "complete", saved.error ?? "");
+  assert.equal(saved.step, "已完成，有 1 项待确认");
+  assert.deepEqual(attempts, [false, true]);
+  assert.deepEqual(reviews, [
+    [original, original, original],
+    [corrected, corrected],
+    [pending, pending],
+  ]);
+  const minutes = currentMinutes(store.activeMeeting(meeting.id))!;
+  assert.equal(minutes.resolutions![0].status, "pending");
+  assert.equal(minutes.content.sections[0].items.length, 1);
+  const file = join(root, "versions.tar.gz");
+  await backup(store, root, file);
+  const restored = new Store(
+    join(await stageRestore(file, root), "library.sqlite"),
+  );
+  t.after(() => restored.close());
+  assert.deepEqual(currentMinutes(restored.activeMeeting(meeting.id)), minutes);
+});
+
 test("a recurring qualification can be split off without dropping the original fact", async (t) => {
   const { store, meeting, service, agenda } = linkedTopic(t);
   let checks = 0,
@@ -2035,7 +2266,8 @@ test("semantic and whole-meeting coverage failures trigger regeneration and are 
     revisions = 0,
     reject = true;
   service.chat = async (_system, data: any) => {
-    if (data.minutesTask === "agenda") return minutesFixture(data)!;
+    if (["agenda", "reconcile"].includes(data.minutesTask))
+      return minutesFixture(data)!;
     let value;
     if (data.minutesTask === "compose") {
       compose++;

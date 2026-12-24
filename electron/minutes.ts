@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Services } from "./services";
-import { relatedClaimsForMinutes } from "./minutes-recovery";
+import { reconcileSource, relatedClaimsForMinutes } from "./minutes-recovery";
 import {
   batches,
   ContextBudgetError,
@@ -17,6 +17,7 @@ import {
   type MeetingMinutes,
   type MinutesContent,
   type MinutesSection,
+  type MinutesResolution,
 } from "../shared/types";
 import {
   analysisIsStale,
@@ -253,14 +254,43 @@ export async function synthesizeMinutes(
           ? f.sourceSpeakers[0]
           : null,
     }));
+  const resolutions = new Map<number, MinutesResolution>();
   const original = (indices: number[]) =>
-    indices.map((i) => ({
-      ...facts[i],
-      evidence: analysis.claims[i].evidence.map((e) => ({
-        ...e,
-        source: e.frameId ? "model observation of screen" : "verbatim speech",
-      })),
-    }));
+    indices.map((i) => {
+      const resolution = resolutions.get(i);
+      const evidence: Analysis["claims"][number]["evidence"] = [
+        ...analysis.claims[i].evidence,
+        ...(resolution?.evidence ?? []),
+      ];
+      const speakers = new Set(facts[i].sourceSpeakers);
+      for (const e of resolution?.evidence ?? []) {
+        const name = bySegment.get(e.segmentId)!.speaker;
+        speakers.add(context.speakers[name] || name);
+      }
+      return {
+        ...facts[i],
+        ...(resolution
+          ? {
+              text: resolution.text,
+              resolution: resolution.status,
+              sourceSpeakers: [...speakers],
+              groupPerson: speakers.size === 1 ? facts[i].groupPerson : null,
+            }
+          : {}),
+        evidence: evidence.map((e) => {
+          const speaker = e.segmentId && bySegment.get(e.segmentId)?.speaker;
+          return {
+            ...e,
+            ...(speaker && resolution
+              ? { speaker: context.speakers[speaker] || speaker }
+              : {}),
+            source: e.frameId
+              ? "model observation of screen"
+              : "verbatim speech",
+          };
+        }),
+      };
+    });
   const budget = service.config().contextBudget;
   // Reserve room for prompts, output and one structural repair. Fail explicitly if
   // a source or draft cannot fit; never truncate the later part of a meeting.
@@ -321,7 +351,7 @@ export async function synthesizeMinutes(
         : stage === "coverage"
           ? result.value.missing.length === 0
           : true;
-    if (accepted)
+    if (accepted && stage !== "reconcile" && stage !== "verifyResolution")
       service.store.db
         .prepare("INSERT OR REPLACE INTO meta VALUES (?,?)")
         .run(key, JSON.stringify(result));
@@ -687,7 +717,12 @@ export async function synthesizeMinutes(
       headings,
       point,
     }: ReturnType<typeof minutesPoints>[number]) =>
-      JSON.stringify([headings, point.text, point.sourceIndices]);
+      JSON.stringify([
+        headings,
+        point.text,
+        point.sourceIndices,
+        point.sourceIndices.map((id) => resolutions.get(id)?.status),
+      ]);
     let previous = new Map<string, number[]>();
     const admitted = new Map<number, string>();
     // A gap is tracked by its checklist ID even when the direct evidence is
@@ -721,6 +756,8 @@ export async function synthesizeMinutes(
     let remainingEdits = 24;
     const weekly = snapshot.template.id === "weekly";
     const lateAdditions = new Set<string>();
+    const evidenceIssues = new Map<number, string>();
+    const investigated = new Set<number>();
     for (let attempt = 0; attempt < 5; attempt++) {
       content = checkDraft(value);
       const points = minutesPoints(content);
@@ -873,6 +910,8 @@ export async function synthesizeMinutes(
       for (const r of denied) {
         approved.delete(keys[r.index]);
         unsupported.set(keys[r.index], r.reason);
+        for (const id of points[r.index].point.sourceIndices)
+          evidenceIssues.set(id, r.reason);
       }
       // Discover omissions across the whole source once. Compare both sides of
       // an edit so that a removed citation or point also reopens its takeaway.
@@ -899,11 +938,19 @@ export async function synthesizeMinutes(
         if (topic.sourceIndices.some((id) => affected.has(id)))
           affected.add(topic.sourceIndices[0]);
       previous = current;
-      const coverageGroups = batches(
-        attempt === 0 ? facts : facts.filter((f) => affected.has(f.index)),
-        Math.max(800, inputBudget - bytes(content)),
-        bytes,
-      );
+      const coverageBudget = Math.max(800, inputBudget - bytes(content));
+      const coverageFacts = (
+        attempt === 0 ? facts : facts.filter((f) => affected.has(f.index))
+      ).map((f) => {
+        const source = original([f.index])[0];
+        // An oversized unedited source can still be checked for omissions.
+        // Do not silently drop any of a reconciled fact's evidence.
+        return bytes(source) <= coverageBudget || resolutions.has(f.index)
+          ? source
+          : f;
+      });
+      const coverageGroups = batches(coverageFacts, coverageBudget, bytes);
+      const conflicts = new Set<number>();
       await runBatches(coverageGroups, async (group, i) => {
         job.step = `检查全场内容覆盖 ${i + 1}/${coverageGroups.length}`;
         save();
@@ -912,16 +959,24 @@ export async function synthesizeMinutes(
             z.object({
               sourceIndex: z.number().int(),
               reason: z.string().min(1).max(500),
+              conflict: z.boolean().optional(),
             }),
           ),
         });
         const batchIds = new Set(group.map((f) => f.index));
         const review = await call(
           "coverage",
-          `Check the complete minutes against ONLY this batch's fixed checklist: the agenda takeaways (use each first sourceIndex), all explicit decisions and actions in the body, and previously identified gaps. Verify meaning, including conditions, risks, open questions and both sides of unresolved disagreements. A citation alone is insufficient. Treat gap reasons as review hints, never evidence. ${attempt === 0 ? "Also flag an essential subject missed in the initial checklist." : "Recheck affected items only. Do not look for additional topics."} Flag omitted qualifications that make a stated result misleading. referenceOnlyIndices were explicitly classified as supporting detail; flag them only if omission materially changes the meaning or hides a critical issue. Screen rows, file names and examples do not individually require coverage. Return JSON {"missing":[{"sourceIndex":${group[0].index},"reason":"missing takeaway and why it matters"}]}. If nothing essential is missing, output exactly {"missing":[]}. Never output {}, a bare array, null, or omit "missing". Only use sourceIndex from this batch.`,
+          `Check the complete minutes against ONLY this batch's fixed checklist: the agenda takeaways (use each first sourceIndex), all explicit decisions and actions in the body, and previously identified gaps. Verify meaning, including conditions, risks, open questions and both sides of unresolved disagreements. A citation alone is insufficient. Treat gap reasons as review hints, never evidence. Original evidence quotes take precedence over fact paraphrases and agenda wording. If a material assertion in a fact conflicts with its evidence, include it in missing with conflict:true, even when the wording was copied. For a fact with resolution, use its independently reviewed text and quotes instead of any conflicting agenda wording. Require both sides of disagreement, and require explicit uncertainty for pending details without demanding an unsupported value. Reject conflicting duplicates anywhere in the minutes. ${attempt === 0 ? "Also flag an essential subject missed in the initial checklist." : "Recheck affected items only. Do not look for additional topics."} Flag omitted qualifications that make a stated result misleading. referenceOnlyIndices were explicitly classified as supporting detail; flag them only if omission materially changes the meaning or hides a critical issue. Screen rows, file names and examples do not individually require coverage. Return JSON {"missing":[{"sourceIndex":${group[0].index},"reason":"missing takeaway and why it matters"}]}. If nothing essential is missing, output exactly {"missing":[]}. Never output {}, a bare array, null, or omit "missing". Only use sourceIndex from this batch.`,
           {
             context,
-            agenda: agenda.filter((t) => batchIds.has(t.sourceIndices[0])),
+            agenda: agenda
+              .filter((t) => batchIds.has(t.sourceIndices[0]))
+              .map((t) => {
+                const reviewed =
+                  t.sourceIndices.length === 1 &&
+                  resolutions.get(t.sourceIndices[0]);
+                return reviewed ? { ...t, text: reviewed.text } : t;
+              }),
             referenceOnlyIndices: [...batchIds].filter(
               (i) => referenceOnly.has(i) && !admitted.has(i),
             ),
@@ -992,6 +1047,13 @@ export async function synthesizeMinutes(
             continue;
           if (optional.includes(id))
             issue.reason = `Reviewers disagree on detail. Retain only the substantive point and its necessary qualifications. ${issue.reason}`;
+          if (
+            issue.conflict ||
+            evidenceIssues.has(id) ||
+            admitted.has(id) ||
+            resolutions.has(id)
+          )
+            conflicts.add(id);
           if (!admitted.has(id)) admitted.set(id, issue.reason);
           missing.push(issue);
         }
@@ -1011,8 +1073,13 @@ export async function synthesizeMinutes(
           disputed.add(keys[p.index]);
           approved.delete(keys[p.index]);
         }
+      // A failed job's excerpts link only to the original detailed analysis.
       const items = points.flatMap(({ headings, point }, i) =>
-        headings.length && approved.has(keys[i]) ? [{ headings, point }] : [],
+        headings.length &&
+        approved.has(keys[i]) &&
+        !point.sourceIndices.some((id) => resolutions.has(id))
+          ? [{ headings, point }]
+          : [],
       );
       job.brief = items.length
         ? {
@@ -1030,6 +1097,59 @@ export async function synthesizeMinutes(
       // a new draft instead of replaying an immutable failed semantic verdict.
       for (const key of draftCacheKeys)
         service.store.db.prepare("DELETE FROM meta WHERE key=?").run(key);
+      const failure = () =>
+        new Error(
+          `全场纪要未通过依据或覆盖核对，可重试；详细分析已保留：${JSON.stringify(errors).slice(0, 1400)}`,
+        );
+      // A disputed source needs a new evidence check, not a second sentence
+      // asserting the opposite. Each investigation consumes the shared edit budget.
+      for (const { index } of denied)
+        for (const id of points[index].point.sourceIndices)
+          if (resolutions.has(id)) conflicts.add(id);
+      let reconciled = false;
+      for (const id of conflicts) {
+        const prior = resolutions.get(id);
+        if (
+          !remainingEdits ||
+          (!prior && investigated.has(id)) ||
+          !facts[id].speech
+        )
+          continue;
+        if (prior?.status === "pending") throw failure();
+        investigated.add(id);
+        remainingEdits--;
+        job.step = "复核有冲突的原始发言";
+        save();
+        const result = await reconcileSource(
+          meeting,
+          analysis,
+          id,
+          weekly || reconciled ? value : content,
+          {
+            support: evidenceIssues.get(id),
+            coverage: missing.find((m) => m.sourceIndex === id)?.reason,
+            pendingOnly: !!prior,
+          },
+          inputBudget,
+          call,
+          checkDraft,
+        ).catch(skipInvalidEdit);
+        if (result === "unrelated" && !prior) continue;
+        if (!result || result === "unrelated") throw failure();
+        resolutions.set(id, result.resolution);
+        admitted.delete(id);
+        gapPoint.delete(id);
+        supplemented.add(id);
+        value = result.next;
+        reconciled = true;
+      }
+      if (reconciled) {
+        // A changed source invalidates even identical wording. Recheck every
+        // takeaway before allowing the revised version to be saved.
+        pending = new Set(facts.map((f) => f.index));
+        if (attempt > 0) attempt--;
+        continue;
+      }
       const overviewOnly =
         !missing.length &&
         denied.every((e) => e.index < content.overview.length);
@@ -1051,9 +1171,7 @@ export async function synthesizeMinutes(
         !remainingEdits ||
         (attempt === 2 && (weekly || overviewOnly))
       )
-        throw new Error(
-          `全场纪要未通过依据或覆盖核对，可重试；详细分析已保留：${JSON.stringify(errors).slice(0, 1400)}`,
-        );
+        throw failure();
       if (!overviewOnly) {
         if (!weekly) {
           // Edit existing points before inserting any new ones: insertions can
@@ -1384,6 +1502,7 @@ export async function synthesizeMinutes(
     template: snapshot.template,
     additionalRequirements: snapshot.additionalRequirements,
     content,
+    ...(resolutions.size ? { resolutions: [...resolutions.values()] } : {}),
     auditIds: [...new Set(auditIds)],
   };
 }

@@ -1038,6 +1038,70 @@ pre {
   margin: 0;
   font-size: 18px;
 }
+.day-event-privacy {
+  display: block;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.day-events {
+  margin-top: 16px;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.day-event {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-items: stretch;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  white-space: normal;
+}
+.day-event time {
+  padding: 10px 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.day-event time small {
+  display: block;
+  font-weight: 400;
+  margin-top: 3px;
+}
+.day-event-body {
+  display: grid;
+  gap: 6px;
+  padding: 13px 16px;
+  background: color-mix(in srgb, var(--tone) 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--tone) 20%, var(--border));
+  border-left: 4px solid var(--tone);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.day-event[data-tone="rest"] .day-event-body {
+  padding-block: 7px;
+  background: var(--surface);
+}
+.day-event:is(:hover, :focus-visible) .day-event-body {
+  background: color-mix(in srgb, var(--tone) 14%, var(--surface));
+  border-color: var(--tone);
+}
+.day-event-body .day-row > small:last-child {
+  margin-left: auto;
+}
+.day-event-note {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+.day-event small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.day-heading h2 {
+  overflow-wrap: anywhere;
+}
 .day-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(340px, 1fr);

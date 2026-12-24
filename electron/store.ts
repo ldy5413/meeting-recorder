@@ -91,6 +91,7 @@ export class Store {
    CREATE TABLE IF NOT EXISTS ambient_sessions(id TEXT PRIMARY KEY,data TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS ambient_candidates(id TEXT PRIMARY KEY,data TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS ambient_daily_summaries(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS ambient_event_summaries(date TEXT PRIMARY KEY,data TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS ambient_clips(id TEXT PRIMARY KEY,data TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS ambient_frames(id TEXT PRIMARY KEY,data TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS ambient_events(id TEXT PRIMARY KEY,data TEXT NOT NULL);
@@ -256,6 +257,22 @@ export class Store {
     return this.ambientAll<AmbientCandidate>("ambient_candidates").filter(
       (candidate) => !sessionId || candidate.sessionId === sessionId,
     );
+  }
+  ambientEventSummaries(
+    date: string,
+  ): Record<string, { title: string; text: string }> {
+    const row = this.db
+      .prepare("SELECT data FROM ambient_event_summaries WHERE date=?")
+      .get(date);
+    return row ? JSON.parse(row.data as string) : {};
+  }
+  putAmbientEventSummaries(
+    date: string,
+    summaries: Record<string, { title: string; text: string }>,
+  ) {
+    this.db
+      .prepare("INSERT OR REPLACE INTO ambient_event_summaries VALUES (?,?)")
+      .run(date, JSON.stringify(summaries));
   }
   putAmbientDailySummary(summary: AmbientDailySummary) {
     this.ambientPut("ambient_daily_summaries", summary);

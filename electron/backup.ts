@@ -203,6 +203,22 @@ export async function stageRestore(archive: string, library: string) {
               throw new Error("备份纪要来源或版本标识无效");
             ids.add(minutes.id);
             validateMinutes(minutes.content, analysis.claims.length);
+            const resolved = new Set<number>();
+            for (const r of minutes.resolutions ?? []) {
+              if (
+                resolved.has(r.sourceIndex) ||
+                !analysis.claims[r.sourceIndex] ||
+                (analysis.version === m.version &&
+                  r.evidence.some(
+                    (e) =>
+                      !m.segments.some(
+                        (s) => s.id === e.segmentId && s.text === e.quote,
+                      ),
+                  ))
+              )
+                throw new Error("备份纪要来源或版本标识无效");
+              resolved.add(r.sourceIndex);
+            }
           }
         }
         if (

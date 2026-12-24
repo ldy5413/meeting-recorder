@@ -124,6 +124,17 @@ export const messages = {
   "纪要核对本批只允许 {p0}。遗漏 {p1}，重复 {p2}，越界 {p3}。每个 proposed.index 必须原样返回一次，不要重新编号或单独核对 facts.index。":
     "This batch expects {p0}. Missing IDs {p1}, duplicates {p2}, unexpected IDs {p3}. Return each proposed.index exactly once. Do not renumber or review facts.index separately.",
   补充遗漏的纪要要点: "Adding a missing takeaway to the minutes",
+  复核有冲突的原始发言: "Reviewing conflicting transcript evidence",
+  "已完成，有 {p0} 项待确认": "Completed with {p0} pending confirmation",
+  本版纪要已复核: "Reviewed for this version",
+  纪要待确认: "Minutes need review",
+  复核后仍有重复的纪要条目:
+    "The revised minutes still contain duplicate points",
+  保留不同意见: "Differing views retained",
+  原始详细分析: "Original detailed analysis",
+  复核须逐项处理引用该依据的纪要条目: "Review every point citing this source",
+  只能合并有其他正文保留的重复单项:
+    "Merge only duplicate points retained elsewhere in the body",
   "待办依据 {p0} 的期限不同或部分未注明期限。请在正文中按期限拆成独立条目，总览省略这些待办，不能把一个任务的期限套用到另一个任务。":
     "Action sources {p0} have different or unspecified deadlines. Separate these actions by deadline in the body and omit them from the overview. Do not apply one action's deadline to another.",
   "总览重复了未通过依据核对的表述，请改用独立、简短且有直接依据的要点":
@@ -670,6 +681,30 @@ export const messages = {
   生成今天的总结: "Generate today’s summary",
   全天工作台: "All-day workspace",
   活动日历: "Activity calendar",
+  事件概览: "Event overview",
+  "{p0} 小时": "{p0} h",
+  "事件在本地整理。使用 AI 摘要前，请先在服务与权限中配置分析模型并确认数据发送说明。":
+    "Events are grouped locally. To use AI summaries, configure a model and confirm data sharing under Services and permissions.",
+  返回概览: "Back to overview",
+  开发工具: "Development",
+  消息与沟通: "Communication",
+  文档处理: "Documents",
+  网页浏览: "Browsing",
+  零碎事务: "Mixed activities",
+  "{p0} 条明细": "{p0} details",
+  "相关窗口：{p0}": "Related windows: {p0}",
+  "使用了 {p0}": "Used {p0}",
+  生成事件摘要: "Generate event summaries",
+  事件摘要已更新: "Event summaries up to date",
+  "AI 摘要 · 未核对": "AI summary · unreviewed",
+  "仅手动生成时向分析服务发送事件类别、关联会议内容和以下已授权线索，不发送截图或音频。":
+    "Only manual generation sends categories, linked meeting content and the permitted sources below to the analysis service. No screenshots or audio.",
+  "窗口标题：{p0} · 转写摘录：{p1}":
+    "Window titles: {p0} · Transcript excerpts: {p1}",
+  允许发送: "allowed",
+  不发送: "excluded",
+  "没有可发送的内容。可在采集设置中保存窗口标题，并单独授权事件摘要使用标题或转写摘录。":
+    "No shareable evidence. Save window titles in capture settings and separately allow titles or transcript excerpts for event summaries.",
   今天: "Today",
   日期: "Date",
   本机操作: "Local activity",

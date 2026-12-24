@@ -37,7 +37,10 @@ export function meetingStatus(meeting: Meeting, jobs: State["jobs"]) {
             : t("处理中"),
       tone: "pending",
     };
-  if (currentMinutes(meeting)) return { text: t("已有纪要"), tone: "ready" };
+  const minutes = currentMinutes(meeting);
+  if (minutes?.resolutions?.some((r) => r.status === "pending"))
+    return { text: t("纪要待确认"), tone: "pending" };
+  if (minutes) return { text: t("已有纪要"), tone: "ready" };
   if (checkedBrief(meeting, meeting.analyses.at(-1), tasks))
     return { text: t("精简版纪要"), tone: "ready" };
   if (hasBasicMinutes(meeting, meeting.analyses.at(-1)))

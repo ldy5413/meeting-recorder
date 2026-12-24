@@ -1020,6 +1020,7 @@ export class Services {
       save();
       let m = this.store.activeMeeting(j.meetingId);
       let resultMeeting: Meeting | undefined;
+      let pendingConfirmations = 0; // Count only the newly generated version.
       let chapterOutage: string | undefined;
       j.snapshot ??= this.store.snapshot(m);
       save();
@@ -1061,6 +1062,9 @@ export class Services {
           latest.projectId !== m.projectId
         )
           throw new Error("纪要来源已改变，请重新分析后提炼");
+        pendingConfirmations =
+          minutes.resolutions?.filter((r) => r.status === "pending").length ??
+          0;
         target.minutes ??= [];
         if (!target.minutes.some((s) => s.jobId === j.id))
           target.minutes.push(minutes);
@@ -2151,7 +2155,9 @@ export class Services {
       this.store.transaction(() => {
         if (resultMeeting) this.store.put("meetings", resultMeeting);
         j.status = "complete";
-        j.step = "完成";
+        j.step = pendingConfirmations
+          ? `已完成，有 ${pendingConfirmations} 项待确认`
+          : "完成";
         save();
         if (next) this.store.put("jobs", next);
       });

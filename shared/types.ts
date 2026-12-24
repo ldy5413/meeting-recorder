@@ -163,7 +163,17 @@ export const MinutesContentSchema = z.object({
   sections: z.array(MinutesSectionSchema).max(30),
 });
 export type MinutesContent = z.infer<typeof MinutesContentSchema>;
+export const MinutesResolutionSchema = z.object({
+  sourceIndex: z.number().int().nonnegative(),
+  status: z.enum(["corrected", "disagreement", "pending"]),
+  text: MinutesPointSchema.shape.text,
+  evidence: z
+    .array(z.object({ segmentId: Id, quote: z.string().min(1).max(2000) }))
+    .max(4),
+});
+export type MinutesResolution = z.infer<typeof MinutesResolutionSchema>;
 export interface MeetingMinutes {
+  resolutions?: MinutesResolution[];
   id: string;
   analysisId: string;
   jobId: string;
@@ -175,6 +185,7 @@ export interface MeetingMinutes {
   auditIds: string[];
 }
 export const MeetingMinutesSchema = z.object({
+  resolutions: z.array(MinutesResolutionSchema).optional(),
   id: Id,
   analysisId: Id,
   jobId: Id,
@@ -468,6 +479,10 @@ export const RequestSchema = z.discriminatedUnion("op", [
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/)
       .optional(),
+  }),
+  z.object({
+    op: z.literal("ambient.events.generate"),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   }),
   z.object({
     op: z.literal("ambient.timeline.get"),

@@ -82,6 +82,8 @@ export function MinutesPanel({
         j.meetingId === meeting.id && ["queued", "running"].includes(j.status),
     );
   const stale = analysisIsStale(meeting, analysis);
+  const pending =
+    minutes?.resolutions?.filter((r) => r.status === "pending") ?? [];
   const basic = basicMinutes(meeting, analysis);
   const brief = checkedBrief(meeting, analysis, jobs);
   const evidence = (indices: number[]) => (
@@ -111,6 +113,16 @@ export function MinutesPanel({
     <div className="minutes-panel">
       {minutes ? (
         <>
+          {!!pending.length && (
+            <section className="minutes-section" role="status">
+              <h3 className="warning">
+                {t("已完成，有 {p0} 项待确认", { p0: pending.length })}
+              </h3>
+              {pending.map((r) => (
+                <div key={r.sourceIndex}>{renderClaim(r.sourceIndex)}</div>
+              ))}
+            </section>
+          )}
           {!!minutes.content.overview.length && (
             <div className="minutes-overview">
               <h3>{t("全场总览")}</h3>

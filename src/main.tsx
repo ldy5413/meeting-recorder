@@ -59,7 +59,7 @@ import { ProjectTracking, type ProposalSelection } from "./ProjectTracking";
 import { MeetingAsk } from "./MeetingAsk";
 import { MinutesPanel } from "./MinutesPanel";
 import { TitleSuggestions } from "./TitleSuggestions";
-import { analysisIsStale } from "../shared/minutes";
+import { analysisIsStale, resolutionLabels } from "../shared/minutes";
 import { jobFailureHint, meetingStatus, visibleJobs } from "./meeting-model";
 import { readPreferences, savePreferences } from "./reading-preferences";
 import "./design-system.css";
@@ -2470,7 +2470,28 @@ function AnalysisPanel({
           chooseMinutes={chooseMinutes}
           templates={templates}
           jobs={jobs}
-          renderClaim={renderClaim}
+          renderClaim={(index) => {
+            const review = minutes?.resolutions?.find(
+              (r) => r.sourceIndex === index,
+            );
+            if (!review) return renderClaim(index);
+            return (
+              <article className="claim">
+                <div className="claim-label">
+                  {t(resolutionLabels[review.status])}
+                </div>
+                <p>{review.text}</p>
+                {refs(
+                  [...a.claims[index].evidence, ...review.evidence],
+                  a.visual?.frames,
+                )}
+                <details>
+                  <summary>{t("原始详细分析")}</summary>
+                  {renderClaim(index)}
+                </details>
+              </article>
+            );
+          }}
           run={run}
         />
       ) : (

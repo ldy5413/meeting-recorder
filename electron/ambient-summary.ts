@@ -20,7 +20,7 @@ function localDate(value: string) {
   return new Date(value).toLocaleDateString("sv-SE");
 }
 
-function meetingFacts(meeting: Meeting) {
+export function meetingFacts(meeting: Meeting) {
   return meeting.analyses.flatMap((analysis) =>
     (analysis.minutes ?? []).flatMap((minutes) => [
       ...minutes.content.overview.map((point) => point.text),

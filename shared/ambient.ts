@@ -36,6 +36,8 @@ export const AmbientSettingsSchema = z.object({
   excludedWindows: z.array(AmbientWindowRuleSchema).max(100).default([]),
   redactedRegions: z.array(AmbientRegionSchema).max(100).default([]),
   captureWindowTitles: z.boolean().default(false),
+  shareEventTitles: z.boolean().default(false),
+  shareEventTranscripts: z.boolean().default(false),
   shareTranscripts: z.boolean().default(false),
   dailySummaryEnabled: z.boolean().default(false),
   dailySummaryTime: z
@@ -171,6 +173,7 @@ export interface AmbientTimelineData {
     excludedSeconds: number;
   };
   blocks: AmbientTimelineBlock[];
+  events?: import("./ambient-events").ActivityEvent[];
   summary?: AmbientDailySummary;
 }
 

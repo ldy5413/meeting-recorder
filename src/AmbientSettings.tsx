@@ -58,6 +58,10 @@ const english: Record<string, string> = {
     "Capture pauses on lock or after 5 minutes without input and resumes on activity. Two-way calls are exempt from the idle timer.",
   "在本地日历保存窗口标题（可能包含文档名或聊天内容）":
     "Save window titles in the local calendar (may include document names or chat text)",
+  "手动生成事件摘要时，允许发送已保存的窗口标题（可能包含私人信息）":
+    "Allow saved window titles (may contain private information) when manually generating event summaries",
+  "手动生成事件摘要时，允许发送环境转写摘录":
+    "Allow ambient transcript excerpts when manually generating event summaries",
   允许手动及定时日报向分析服务发送环境转写摘录:
     "Allow manual and scheduled summaries to send ambient transcript excerpts to the analysis service",
   "空闲，采集已暂停": "Idle · capture paused",
@@ -239,6 +243,30 @@ export function AmbientSettingsPanel({
           onChange={(e) => update({ captureWindowTitles: e.target.checked })}
         />
         {text("在本地日历保存窗口标题（可能包含文档名或聊天内容）")}
+      </label>
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          checked={draft.shareEventTitles}
+          disabled={
+            saving || (!state.settings.consent && !draft.shareEventTitles)
+          }
+          onChange={(e) => update({ shareEventTitles: e.target.checked })}
+        />
+        {text(
+          "手动生成事件摘要时，允许发送已保存的窗口标题（可能包含私人信息）",
+        )}
+      </label>
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          checked={draft.shareEventTranscripts}
+          disabled={
+            saving || (!state.settings.consent && !draft.shareEventTranscripts)
+          }
+          onChange={(e) => update({ shareEventTranscripts: e.target.checked })}
+        />
+        {text("手动生成事件摘要时，允许发送环境转写摘录")}
       </label>
       <label className="checkbox">
         <input

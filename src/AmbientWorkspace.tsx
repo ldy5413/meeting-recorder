@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ActivityEvent } from "../shared/ambient-events";
 import type { Request, State, Meeting } from "../shared/types";
 import type {
   AmbientTimelineData,
@@ -69,6 +70,7 @@ function shift(date: string, n: number) {
 function duration(ms: number) {
   if (ms > 0 && ms < 60000) return t("不足 1 分钟");
   const m = Math.round(ms / 60000);
+  if (m && m % 60 === 0) return t("{p0} 小时", { p0: m / 60 });
   return m < 60
     ? t("{p0} 分钟", { p0: m })
     : t("{p0} 小时 {p1} 分钟", { p0: Math.floor(m / 60), p1: m % 60 });
@@ -107,6 +109,91 @@ function tone(kind: ActivityKind) {
   if (kind === "active") return "local";
   if (["meeting", "call", "candidate"].includes(kind)) return "call";
   return kind === "changed" ? "changes" : "rest";
+}
+const eventLabels: Record<ActivityEvent["category"], MessageKey> = {
+  ...labels,
+  development: "开发工具",
+  communication: "消息与沟通",
+  documents: "文档处理",
+  browsing: "网页浏览",
+  mixed: "零碎事务",
+};
+function eventTitle(event: ActivityEvent) {
+  if (event.summary) return event.summary.title;
+  if (event.meetingTitle) return event.meetingTitle;
+  const label = t(eventLabels[event.category]);
+  if (event.category === "mixed") return label;
+  const subject = event.titles[0]?.replace(
+    / - (Visual Studio Code|Cursor|Google Chrome|Microsoft Edge)$/i,
+    "",
+  );
+  return subject ? `${label} · ${subject}` : label;
+}
+function EventCard({
+  event,
+  open,
+}: {
+  event: ActivityEvent;
+  open: () => void;
+}) {
+  const { category, start, end, summary, excerpt, apps, titles } = event;
+  const windows = titles.slice(
+    category === "mixed" || event.meetingTitle ? 0 : 1,
+    3,
+  );
+  const note =
+    summary?.text ??
+    event.meetingFact ??
+    (excerpt
+      ? `${t("机器转写 · 未核对")} · ${excerpt}`
+      : windows.length
+        ? t("相关窗口：{p0}", { p0: windows.join(" / ") })
+        : null);
+  const color =
+    category === "communication"
+      ? "call"
+      : category === "documents" ||
+          category === "browsing" ||
+          category === "mixed"
+        ? "changes"
+        : category === "development"
+          ? "local"
+          : tone(category);
+  return (
+    <button
+      className="day-event"
+      data-tone={color}
+      id={`event-${event.id}`}
+      onClick={open}
+    >
+      <time>
+        {time(start)}
+        {end > start && <small>{time(end)}</small>}
+      </time>
+      <span className="day-event-body">
+        <span className="day-row">
+          <strong>{eventTitle(event)}</strong>
+          {end > start && <small>{duration(end - start)}</small>}
+        </span>
+        {note && <span className="day-event-note">{note}</span>}
+        <span className="day-row">
+          {summary && (
+            <small className="day-tag">{t("AI 摘要 · 未核对")}</small>
+          )}
+          {event.meetingRange && (
+            <small>
+              {t("会议")} · {time(event.meetingRange[0])} –{" "}
+              {time(event.meetingRange[1])}
+            </small>
+          )}
+          {apps.length > 0 && (
+            <small>{t("使用了 {p0}", { p0: apps.join(" / ") })}</small>
+          )}
+          <small>{t("{p0} 条明细", { p0: event.activityIds.length })}　›</small>
+        </span>
+      </span>
+    </button>
+  );
 }
 function markdown(value: string) {
   return value
@@ -333,7 +420,8 @@ export function AmbientWorkspace({
   const [selected, setSelected] = useState<string>();
   const [error, setError] = useState("");
   const [refreshKey, update] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const [operation, setOperation] = useState<Request["op"]>();
+  const busy = !!operation;
   const refresh = () => update((k) => k + 1);
   const status = state.ambient?.status ?? "off";
   useEffect(() => {
@@ -372,10 +460,41 @@ export function AmbientWorkspace({
       document.removeEventListener("visibilitychange", visible);
     };
   }, [date, today, refreshKey, status]);
-  const activities = useMemo(
-    () => activityCalendar(data?.blocks ?? []),
-    [data],
-  );
+  const events = data?.events ?? [];
+  const [opened, setOpened] = useState<string>();
+  const position = useRef<{ id: string; top: number } | null>(null);
+  const event = opened
+    ? events.find((e) => e.activityIds.includes(opened))
+    : undefined;
+  const page = () => document.getElementById("main-content");
+  const openEvent = (e: ActivityEvent) => {
+    position.current = { id: e.id, top: page()?.scrollTop ?? 0 };
+    setSelected(e.activityIds[0]);
+    setOpened(e.id);
+  };
+  useLayoutEffect(() => {
+    const scroll = page();
+    if (!scroll || !position.current) return;
+    if (opened) {
+      scroll.scrollTop = 0;
+      document.getElementById("day-back")?.focus({ preventScroll: true });
+    } else {
+      scroll.scrollTop = position.current.top;
+      document
+        .getElementById(`event-${position.current.id}`)
+        ?.focus({ preventScroll: true });
+      position.current = null;
+    }
+  }, [opened]);
+  const activities = useMemo(() => {
+    if (!event) return [];
+    const ids = new Set(event.activityIds);
+    return activityCalendar(data?.blocks ?? []).filter((a) => ids.has(a.id));
+  }, [data, event]);
+  const ready = state.settings.consent && !!state.settings.model.trim();
+  const available = ready && events.some((e) => e.canSummarize);
+  const pending = events.some((e) => e.canSummarize && !e.summary);
+  const prefs = state.settings.ambient;
   const current =
     activities.find((a) => a.id === selected) ?? activities.at(-1);
   useEffect(() => {
@@ -386,17 +505,9 @@ export function AmbientWorkspace({
       agenda.scrollTop =
         card.offsetTop + card.offsetHeight - agenda.clientHeight;
   }, [current?.id, selected]);
-  const first = new Date(`${date}T00:00:00`).getTime();
-  const hour = 3600000;
-  const from = activities.length
-    ? first + Math.floor((activities[0].start - first) / hour) * hour
-    : first;
-  const ticks = Math.max(
-    1,
-    Math.ceil((Math.max(...activities.map((a) => a.end)) - from) / hour),
-  );
-  const to = from + ticks * hour;
-  const steps = Math.min(6, ticks);
+  const from = event?.start ?? 0;
+  const to = Math.max(event?.end ?? 0, from + 1);
+  const steps = Math.min(6, Math.ceil((to - from) / 300_000));
   const lane = (a: Activity) =>
     a.kind === "meeting" || a.kind === "candidate" ? a.kind : "activity";
   const lanes = [...new Set(activities.map(lane))];
@@ -408,16 +519,18 @@ export function AmbientWorkspace({
   };
   const selectDate = (value: string) => {
     if (value) {
+      position.current = null;
+      setOpened(undefined);
       setDate(value === today ? undefined : value);
       setSelected(undefined);
     }
   };
   const change = (request: Request) => {
-    setBusy(true);
+    setOperation(request.op);
     void run(request)
       .then(refresh)
       .catch(() => {})
-      .finally(() => setBusy(false));
+      .finally(() => setOperation(undefined));
   };
   const summary = data?.summary?.content;
   return (
@@ -476,7 +589,7 @@ export function AmbientWorkspace({
                 change({
                   op: "ambient.export",
                   date,
-                  content: report(data, activities),
+                  content: report(data, activityCalendar(data.blocks)),
                 })
               }
             >
@@ -512,14 +625,11 @@ export function AmbientWorkspace({
                 aria-label={t("全天时间线")}
                 style={{ height: 22 * lanes.length }}
               >
-                {Array.from({ length: steps + 1 }, (_, i) => {
-                  const tick = Math.round((i * ticks) / steps);
-                  return (
-                    <time key={i} style={{ left: `${(tick / ticks) * 100}%` }}>
-                      {time(from + tick * hour)}
-                    </time>
-                  );
-                })}
+                {Array.from({ length: steps + 1 }, (_, i) => (
+                  <time key={i} style={{ left: `${(i / steps) * 100}%` }}>
+                    {time(from + (i / steps) * (to - from))}
+                  </time>
+                ))}
                 {activities.map((a) => (
                   <button
                     key={a.id}
@@ -554,10 +664,78 @@ export function AmbientWorkspace({
         </div>
         {error && <p role="alert">{localizeMessage(error)}</p>}
         <div className="day-row day-heading">
-          <h2>{t("活动日历")}</h2>
-          <small>{t("{p0} 个时段", { p0: activities.length })}</small>
+          {event ? (
+            <>
+              <button
+                id="day-back"
+                onClick={() => {
+                  setOpened(undefined);
+                  setSelected(undefined);
+                }}
+              >
+                ‹　{t("返回概览")}
+              </button>
+              <h2>
+                {t("活动日历")} · {eventTitle(event)}
+              </h2>
+              <small>{t("{p0} 个时段", { p0: activities.length })}</small>
+            </>
+          ) : (
+            <>
+              <h2>{t("事件概览")}</h2>
+              <small>
+                {events.length} {t("个事件")}
+              </small>
+              {!!events.length && (
+                <button
+                  className="day-refresh"
+                  disabled={busy || !available || !pending}
+                  onClick={() =>
+                    change({ op: "ambient.events.generate", date })
+                  }
+                >
+                  {t(
+                    operation === "ambient.events.generate"
+                      ? "生成中…"
+                      : available && !pending
+                        ? "事件摘要已更新"
+                        : "生成事件摘要",
+                  )}
+                </button>
+              )}
+            </>
+          )}
         </div>
-        {current ? (
+        {!event && events.length ? (
+          <>
+            <small className="day-event-privacy">
+              {available ? (
+                <>
+                  {t(
+                    "仅手动生成时向分析服务发送事件类别、关联会议内容和以下已授权线索，不发送截图或音频。",
+                  )}{" "}
+                  {t("窗口标题：{p0} · 转写摘录：{p1}", {
+                    p0: t(prefs?.shareEventTitles ? "允许发送" : "不发送"),
+                    p1: t(prefs?.shareEventTranscripts ? "允许发送" : "不发送"),
+                  })}
+                </>
+              ) : !ready ? (
+                t(
+                  "事件在本地整理。使用 AI 摘要前，请先在服务与权限中配置分析模型并确认数据发送说明。",
+                )
+              ) : (
+                t(
+                  "没有可发送的内容。可在采集设置中保存窗口标题，并单独授权事件摘要使用标题或转写摘录。",
+                )
+              )}
+            </small>
+            <div className="day-events" aria-label={t("事件概览")}>
+              {events.map((e) => (
+                <EventCard event={e} key={e.id} open={() => openEvent(e)} />
+              ))}
+            </div>
+          </>
+        ) : current ? (
           <div className="day-layout">
             <div className="day-agenda" aria-label={t("活动日历")}>
               {activities.map((a) => {
@@ -626,7 +804,7 @@ export function AmbientWorkspace({
           <div className="day-row">
             <h2>{t("每日总结")}</h2>
             <button
-              disabled={!data || busy || !activities.length}
+              disabled={!data || busy || !events.length}
               onClick={() =>
                 change({ op: "ambient.dailySummary.generate", date })
               }

@@ -55,6 +55,7 @@ export function minutesFixture(data: any) {
     };
   else if (data.minutesTask === "coverage") value = { missing: [] };
   else if (data.minutesTask === "importance") value = { optionalIndices: [] };
+  else if (data.minutesTask === "reconcile") value = { status: "unrelated" };
   else throw new Error("Unsupported synthetic minutes stage");
   return { value, raw: JSON.stringify(value) };
 }

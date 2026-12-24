@@ -7,6 +7,8 @@ import { randomUUID } from "node:crypto";
 import { Store } from "../electron/store";
 import { generateAmbientDailySummary } from "../electron/ambient-summary";
 import { ambientDefaults } from "../shared/ambient";
+import { populateEvents } from "../electron/ambient-event-summary";
+import type { Services } from "../electron/services";
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "ambient-summary-"));
@@ -31,6 +33,89 @@ function fixture() {
   });
   return { root, store, date: new Date().toLocaleDateString("sv-SE") };
 }
+
+test("event summaries use only explicitly permitted evidence, verify quotes, and cache unchanged events", async (t) => {
+  const { store, date } = fixture();
+  t.after(() => store.close());
+  const [clip] = store.ambientClipsOnDate(date);
+  const activity = {
+    app: "Code",
+    title: "private project",
+    idleSeconds: 0,
+    call: false,
+  };
+  store.putAmbientClip({ ...clip, activity });
+  store.putAmbientTranscript({
+    id: randomUUID(),
+    clipId: clip.id,
+    sessionId: clip.sessionId,
+    startedAt: clip.startedAt,
+    endedAt: clip.endedAt,
+    language: "zh",
+    provider: "cpu",
+    status: "complete",
+    segments: [],
+    text: "private transcript",
+    model: "local",
+    error: null,
+    createdAt: clip.startedAt,
+    updatedAt: clip.endedAt,
+  });
+  const prefs = {
+    consent: true,
+    contextBudget: 4096,
+    ambient: {
+      ...ambientDefaults,
+      captureWindowTitles: true,
+      shareTranscripts: true,
+    },
+  };
+  const calls: string[] = [];
+  let quote = "private project";
+  const services = {
+    config: () => prefs,
+    chat: async (_prompt: string, data: unknown) => {
+      calls.push(JSON.stringify(data));
+      return {
+        value: {
+          events: [
+            { id: 0, title: "Inspect project", text: "Check file", quote },
+          ],
+        },
+      };
+    },
+  } as unknown as Services;
+  async function read(generate = false) {
+    const timeline = store.ambientTimeline(date);
+    await populateEvents(store, services, timeline, generate);
+    return timeline.events![0];
+  }
+  assert.equal((await read(true)).canSummarize, undefined);
+  prefs.ambient.shareEventTitles = true;
+  assert.equal((await read()).titles[0], "private project");
+  assert.equal(calls.length, 0);
+  assert.equal((await read(true)).summary?.title, "Inspect project");
+  assert.match(calls[0], /private project/);
+  assert.doesNotMatch(calls[0], /Code|webm|private transcript|sessionId/);
+  assert.ok((await read(true)).summary);
+  assert.equal(calls.length, 1);
+  store.putAmbientClip({
+    ...clip,
+    activity: { ...activity, title: "changed project" },
+  });
+  assert.equal((await read()).summary, undefined);
+  await assert.rejects(read(true), /引文/);
+  assert.equal((await read()).summary, undefined);
+  prefs.ambient.shareEventTitles = false;
+  prefs.ambient.shareEventTranscripts = true;
+  quote = "private transcript";
+  assert.ok((await read(true)).summary);
+  assert.match(calls[2], /private transcript/);
+  assert.doesNotMatch(calls[2], /changed project/);
+  prefs.consent = false;
+  assert.equal((await read(true)).summary, undefined);
+  assert.equal(calls.length, 3);
+});
 
 test("daily summary sends structured metadata, validates and persists content", async () => {
   const { store, date } = fixture();

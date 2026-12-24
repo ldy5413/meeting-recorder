@@ -74,6 +74,7 @@ import {
 import { AmbientService } from "./ambient";
 import { describeLegacyFrames } from "./ambient-history";
 import { generateAmbientDailySummary } from "./ambient-summary";
+import { populateEvents } from "./ambient-event-summary";
 import { saveAmbientMarkdown } from "./ambient-export";
 import { ambientMediaPath } from "./ambient-media";
 import {
@@ -915,10 +916,13 @@ app.whenReady().then(async () => {
               r.date ?? new Date().toLocaleDateString("sv-SE"),
             );
             break;
+          case "ambient.events.generate":
           case "ambient.timeline.get": {
             const timeline = store.ambientTimeline(r.date);
             await describeLegacyFrames(store, library(), timeline.blocks);
-            value = timeline;
+            const generate = r.op === "ambient.events.generate";
+            await populateEvents(store, services, timeline, generate);
+            value = generate ? undefined : timeline;
             break;
           }
           case "ambient.export": {

@@ -210,6 +210,101 @@ test("an incomplete synthesis displays checked body points separately from exclu
   }
 });
 
+test("pending minutes link to additional transcript evidence and keep the original claim separate", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "minutes-review-"));
+  const store = new Store(join(directory, "library", "library.sqlite"));
+  const { id } = store.createMeeting("复核纪要测试", null);
+  const segments = ["时限大概四五天。", "还需要核对具体时限。"].map(
+    (text, i) => ({
+      id: randomUUID(),
+      text,
+      speaker: "speaker-1",
+      start: i * 5,
+      end: i * 5 + 4,
+    }),
+  );
+  const meeting = store.saveTranscript(id, 0, segments, {});
+  const snapshot = store.snapshot(meeting);
+  const analysisId = randomUUID(),
+    created = new Date().toISOString();
+  const point = { text: "讨论了时限，天数待确认。", sourceIndices: [0] };
+  const evidence = (i: number) => [
+    { segmentId: segments[i].id, quote: segments[i].text },
+  ];
+  meeting.analyses.push({
+    id: analysisId,
+    created,
+    version: meeting.version,
+    snapshot,
+    raw: "[]",
+    editedNotes: null,
+    claims: [
+      {
+        kind: "topic",
+        text: "时限为四天",
+        owner: null,
+        due: null,
+        targetId: null,
+        change: "new",
+        evidence: evidence(0),
+      },
+    ],
+    minutes: [
+      {
+        id: randomUUID(),
+        analysisId,
+        jobId: randomUUID(),
+        created,
+        template: snapshot.template,
+        language: {
+          requested: "zh-CN",
+          locale: "zh-CN",
+          labels: reportLabels["zh-CN"],
+        },
+        additionalRequirements: "",
+        auditIds: [],
+        content: {
+          overview: [point],
+          sections: [{ title: "进展", items: [point], children: [] }],
+        },
+        resolutions: [
+          {
+            status: "pending",
+            sourceIndex: 0,
+            text: point.text,
+            evidence: evidence(1),
+          },
+        ],
+      },
+    ],
+  });
+  store.put("meetings", meeting);
+  store.close();
+  const app = await electron.launch({
+    args: [".", "--lang=zh-CN"],
+    env: { ...process.env, MEETING_DATA_DIR: directory },
+  });
+  try {
+    const page = await app.firstWindow();
+    await page.locator(".meeting-row").click();
+    const review = page.locator('.minutes-panel [role="status"]');
+    await expect(review).toContainText("已完成，有 1 项待确认");
+    await expect(
+      review.getByText("时限为四天", { exact: false }),
+    ).not.toBeVisible();
+    await review.locator(".evidence button").nth(1).click();
+    await expect(page.locator(".historical-citation")).toContainText(
+      segments[1].text,
+    );
+    await review.getByText("原始详细分析").click();
+    await expect(
+      review.getByText("时限为四天", { exact: false }),
+    ).toBeVisible();
+  } finally {
+    await app.close();
+  }
+});
+
 test("minutes default view, retry, template regeneration, evidence, history and short export", async () => {
   const directory = mkdtempSync(join(tmpdir(), "minutes-ui-"));
   let failures = 3;
