@@ -103,32 +103,3 @@ export function jobFailureHint(meeting: Meeting, job: Job) {
   if (meeting.segments.length) return t("转录已保存，可从上次进度重试。");
   return meeting.audio ? t("录制已保存，可重试处理。") : t("处理失败");
 }
-
-export function pendingProposals(state: State, project: string) {
-  return state.meetings
-    .filter((m) => !m.deletedAt && !!m.projectId && inProject(m, project))
-    .flatMap((meeting) => {
-      const analysis = meeting.analyses.at(-1);
-      if (
-        !analysis ||
-        analysis.version !== meeting.version ||
-        (analysis.visual &&
-          analysis.visual.revision !== meeting.video?.revision)
-      )
-        return [];
-      return analysis.claims.flatMap((claim, index) =>
-        ["todo", "decision"].includes(claim.kind) &&
-        !analysis.acceptedIndices?.includes(index) &&
-        (!claim.targetId ||
-          !analysis.recordVersions ||
-          state.records.some(
-            (r) =>
-              r.id === claim.targetId &&
-              r.projectId === meeting.projectId &&
-              analysis.recordVersions![r.id] === r.version,
-          ))
-          ? [{ meeting, analysis, claim, index }]
-          : [],
-      );
-    });
-}

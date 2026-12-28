@@ -55,7 +55,11 @@ import {
 } from "./AppShell";
 import { MeetingLibrary } from "./MeetingLibrary";
 import { EvidencePanel, type ResolvedCitation } from "./EvidencePanel";
-import { ProjectTracking, type ProposalSelection } from "./ProjectTracking";
+import {
+  ProjectTracking,
+  MeetingPrep,
+  type ProposalSelection,
+} from "./ProjectTracking";
 import { MeetingAsk } from "./MeetingAsk";
 import { MinutesPanel } from "./MinutesPanel";
 import { TitleSuggestions } from "./TitleSuggestions";
@@ -216,7 +220,6 @@ function App() {
     setMenuOpen(false);
     setError("");
     setNotice("");
-    if (next === "tracking" && project === "unassigned") setProject("");
   };
   const openMeeting = (m: Meeting) => {
     navigate("meeting");
@@ -570,11 +573,12 @@ function App() {
         closeMenu={() => setMenuOpen(false)}
         navigate={(next) => {
           if (next === "settings") setSettingsTab("services");
+          if (next === "tracking") setProject("");
           navigate(next);
         }}
         chooseProject={(id) => {
           setProject(id);
-          navigate("library");
+          navigate(id && id !== "unassigned" ? "tracking" : "library");
         }}
         create={() => openCreate()}
         open={(name) => {
@@ -746,7 +750,10 @@ function App() {
               open={openMeeting}
               create={() => openCreate()}
               importMedia={() => openCreate("import")}
-              tracking={() => navigate("tracking")}
+              tracking={() => {
+                if (project === "unassigned") setProject("");
+                navigate("tracking");
+              }}
               ask={() => navigate("ask")}
             />
           )}
@@ -765,6 +772,14 @@ function App() {
           )}
           {page === "tracking" && (
             <ProjectTracking
+              key={project}
+              run={run}
+              open={openMeeting}
+              library={() => {
+                setFilter("");
+                navigate("library");
+              }}
+              ask={() => navigate("ask")}
               state={activeState}
               project={project === "unassigned" ? "" : project}
               setProject={setProject}
@@ -925,6 +940,19 @@ function App() {
                   <span>·</span>
                   <b>{meetingStatus(meeting, state.jobs).text}</b>
                 </div>
+                {meeting.projectId &&
+                  !meeting.deletedAt &&
+                  !meeting.segments.length &&
+                  !meeting.audio && (
+                    <MeetingPrep
+                      state={state}
+                      meeting={meeting}
+                      open={() => {
+                        setProject(meeting.projectId!);
+                        navigate("tracking");
+                      }}
+                    />
+                  )}
                 {meeting.deletedAt && (
                   <div className="alert">
                     <span>{t("此会议已移到最近删除，原文依据仍可查看。")}</span>
@@ -1359,7 +1387,7 @@ function App() {
                           : modal === "files"
                             ? t("原始文件")
                             : modal === "proposal"
-                              ? t("核对并确认项目记录")
+                              ? t("核实会议原话")
                               : modal === "delete-meeting"
                                 ? t("删除会议")
                                 : modal === "trash"
@@ -1487,7 +1515,7 @@ function App() {
               proposalAnalysis &&
               proposalMeeting && (
                 <>
-                  <h2>{t("核对并确认项目记录")}</h2>
+                  <h2>{t("核实会议原话")}</h2>
                   <p className="muted">
                     {proposalMeeting.title} {t("· 转录 v")}
                     {proposalAnalysis.version}
@@ -1538,7 +1566,7 @@ function App() {
                         .catch(() => {});
                     }}
                   >
-                    {t("确认加入项目")}
+                    {t("核实这条记录")}
                   </button>
                 </>
               )}
@@ -2311,8 +2339,8 @@ function AnalysisPanel({
             }
           >
             {a!.acceptedIndices?.includes(i)
-              ? t("✓ 已确认")
-              : t("确认加入项目记录")}
+              ? t("已人工核实")
+              : t("标为已核实")}
           </button>
         )}
       </article>
@@ -2869,10 +2897,10 @@ function SettingsPanel({
             <div className="privacy">
               {asrMode === "remote"
                 ? t(
-                    "转录会发送所选会议音频、背景和关键词。分析会发送相关转录、背景、关键词、模板要求、校对的姓名映射及项目记录；问答会发送检索到的转录内容。远程服务的数据保留规则由你配置的服务提供方决定。",
+                    "转录会发送所选会议音频、背景和关键词。分析会发送相关转录、背景、关键词、模板要求、校对的姓名映射及项目记忆（含自动整理和人工纠正的内容）。问答会发送检索到的转录内容。远程服务的数据保留规则由你配置的服务提供方决定。",
                   )
                 : t(
-                    "本地转写不发送音频。分析与问答会向配置的分析服务发送相关转录、背景、关键词和项目记录。",
+                    "本地转写不发送音频。分析与问答会向配置的分析服务发送相关转录、背景、关键词和项目记录。分析还会使用同项目自动整理的事项和人工纠正的内容。",
                   )}{" "}
               {t(
                 "对话历史保存在本地会议库。追问时，最多附带最近三轮问答的节选。",

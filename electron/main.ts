@@ -774,6 +774,9 @@ app.whenReady().then(async () => {
           case "meeting.context":
             value = store.configure("meetings", r.id, r.context);
             break;
+          case "project.memory":
+            store.editMemory(r.id, r.itemId, r.edit);
+            break;
           case "project.context":
             value = store.configure("projects", r.id, r.context);
             break;

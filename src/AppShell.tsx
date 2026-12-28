@@ -6,6 +6,9 @@ export type Page =
   "library" | "ambient" | "meeting" | "tracking" | "ask" | "settings";
 export function Icon({ name }: { name: string }) {
   const paths: Record<string, string> = {
+    star: "m12 3 2.8 5.8 6.4.9-4.6 4.5 1.1 6.3-5.7-3-5.7 3 1.1-6.3-4.6-4.5 6.4-.9z",
+    layers: "m12 3 10 5-10 5L2 8z M2 12l10 5 10-5 M2 16l10 5 10-5",
+    copy: "M9 8h11v13H9z M5 16H4V3h11v2",
     palette:
       "M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1.5-3.4A2.5 2.5 0 0 1 16.4 13.5H18a3 3 0 0 0 3-3C21 6.2 17 3 12 3z M7 12h.5 M10 8h.5 M15 8h.5",
     wave: "M3 10v4 M7.5 6v12 M12 3v18 M16.5 7v10 M21 10v4",
@@ -108,12 +111,12 @@ export function Sidebar({
           {t("全天工作台")}
         </button>
         <button
-          className={`nav-item ${page === "tracking" ? "active" : ""}`}
-          aria-current={page === "tracking" ? "page" : undefined}
+          className={`nav-item ${page === "tracking" && !project ? "active" : ""}`}
+          aria-current={page === "tracking" && !project ? "page" : undefined}
           onClick={() => navigate("tracking")}
         >
-          <Icon name="check" />
-          {t("项目追踪")}
+          <Icon name="layers" />
+          {t("项目记忆")}
         </button>
         <button
           className={`nav-item ${page === "ask" ? "active" : ""}`}
@@ -129,7 +132,7 @@ export function Sidebar({
         {state.projects.map((p) => (
           <button
             key={p.id}
-            className={`nav-item ${page === "library" && project === p.id ? "active" : ""}`}
+            className={`nav-item ${(page === "library" || page === "tracking") && project === p.id ? "active" : ""}`}
             onClick={() => chooseProject(p.id)}
             title={p.name}
           >
@@ -203,7 +206,7 @@ export function WorkspaceHeader({
   const names: Record<Page, string> = {
     library: t("会议库"),
     meeting: t("会议详情"),
-    tracking: t("项目追踪"),
+    tracking: t("项目记忆"),
     ask: t("有据问答"),
     ambient: t("全天工作台"),
     settings: t("设置"),

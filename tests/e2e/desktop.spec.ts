@@ -111,12 +111,12 @@ test("analysis dialog, weekly sections, evidence navigation and version history"
     ).toBeVisible();
     await page.getByText("人工修订纪要（单独保存）", { exact: true }).click();
     await expect(page.locator(".notes textarea")).toContainText("下周计划");
-    await page.getByRole("button", { name: "确认加入项目记录" }).click();
+    await page.getByRole("button", { name: "标为已核实" }).click();
     await page
-      .getByRole("button", { name: "确认加入项目", exact: true })
+      .getByRole("button", { name: "核实这条记录", exact: true })
       .click();
     await expect(
-      page.getByRole("button", { name: "✓ 已确认", exact: true }),
+      page.getByRole("button", { name: "已人工核实", exact: true }),
     ).toBeDisabled();
     await page.locator(".claim .evidence button").first().click();
     await expect(page.locator(".historical-citation")).toContainText(

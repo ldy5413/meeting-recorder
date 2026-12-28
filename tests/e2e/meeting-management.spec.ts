@@ -125,12 +125,13 @@ test("About shows running version; deletion confirms, retains evidence, persists
     expect(guard).toContain("会议已删除");
     await page
       .locator(".sidebar")
-      .getByRole("button", { name: "项目追踪", exact: true })
+      .getByRole("button", { name: "项目记忆", exact: true })
       .click();
-    await page.getByRole("button", { name: "全部记录", exact: true }).click();
-    await expect(page.locator(".tracking-page tbody strong")).toHaveText(
+    await page.getByRole("button", { name: "事项追踪", exact: true }).click();
+    await expect(page.locator(".memory-trigger strong")).toHaveText(
       "采用测试方案",
     );
+    await page.locator(".memory-trigger").click();
     await page.locator(".evidence button").first().click();
     await expect(
       page.getByText("此会议已移到最近删除，原文依据仍可查看。", {

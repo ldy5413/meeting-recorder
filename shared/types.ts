@@ -123,7 +123,11 @@ export interface AnalysisSection {
 export interface AnalysisSnapshot extends MeetingContext {
   template: AnalysisTemplate;
   speakers: Record<string, string>;
-  records: RecordItem[];
+  records: (RecordItem & {
+    verifiedText?: string;
+    verifiedStatus?: RecordItem["status"];
+    corrected?: boolean;
+  })[];
 }
 export interface Analysis {
   minutes?: MeetingMinutes[];
@@ -222,7 +226,22 @@ export interface Meeting {
   analyses: Analysis[];
   ambientSource?: AmbientPromotion;
 }
+const MemoryEditSchema = z.union([
+  z.object({ follow: z.boolean() }),
+  z.object({ correction: z.string().trim().min(1).max(8000).nullable() }),
+  z.object({ dismiss: z.string().max(100) }),
+]);
+export type MemoryEdit = z.infer<typeof MemoryEditSchema>;
+export const MemorySettingsSchema = z.record(
+  Id,
+  z.object({
+    follow: z.boolean().optional(),
+    correction: z.string().trim().min(1).max(8000).optional(),
+    dismiss: z.string().max(100).optional(),
+  }),
+);
 export interface Project {
+  memory?: z.infer<typeof MemorySettingsSchema>;
   context?: MeetingContext;
   id: string;
   name: string;
@@ -416,6 +435,12 @@ export const RequestSchema = z.discriminatedUnion("op", [
     op: z.literal("project.context"),
     id: Id,
     context: ContextSchema,
+  }),
+  z.object({
+    op: z.literal("project.memory"),
+    id: Id,
+    itemId: Id,
+    edit: MemoryEditSchema,
   }),
   z.object({ op: z.literal("meeting.reloadDefaults"), id: Id }),
   z.object({

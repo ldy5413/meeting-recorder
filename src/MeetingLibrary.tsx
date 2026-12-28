@@ -73,6 +73,12 @@ export function MeetingLibrary({
   return (
     <>
       <PageHeading title={title} description={t("把讨论留存，把下一步理清。")}>
+        {project && project !== "unassigned" && (
+          <button onClick={tracking}>
+            <Icon name="layers" />
+            {t("项目记忆")}
+          </button>
+        )}
         <button className="btn" onClick={trash}>
           <Icon name="trash" />
           {t("最近删除")}
@@ -112,13 +118,15 @@ export function MeetingLibrary({
                 </small>
                 <Icon name="arrow" />
               </button>
-              <button onClick={tracking} aria-label={t("查看项目追踪")}>
+              <button onClick={tracking} aria-label={t("查看项目记忆")}>
                 <span className="file-icon">
                   <Icon name="check" />
                 </span>
-                <strong>{t("把结论落实到项目")}</strong>
+                <strong>{t("项目记忆")}</strong>
                 <small>
-                  {t("核对后确认待办和决策，持续记录负责人、状态与变化。")}
+                  {t(
+                    "核实已有原文的待办和决策，项目记忆会随会议分析自动更新。",
+                  )}
                 </small>
                 <Icon name="arrow" />
               </button>

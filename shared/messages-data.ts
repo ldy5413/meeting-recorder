@@ -40,8 +40,8 @@ export const messages = {
     "Local transcription starts automatically and keeps recordings on this computer.",
   "中文使用 Qwen3，英文使用 SenseVoice。请在会议中选择转写语言；纪要和问答仍使用下方分析服务。":
     "Chinese uses Qwen3 and English uses SenseVoice. Choose the transcription language in each meeting; summaries and questions still use the analysis service below.",
-  "本地转写不发送音频。分析与问答会向配置的分析服务发送相关转录、背景、关键词和项目记录。":
-    "Local transcription does not send audio. Analysis and questions send relevant transcripts, context, keywords and project records to your configured analysis service.",
+  "本地转写不发送音频。分析与问答会向配置的分析服务发送相关转录、背景、关键词和项目记录。分析还会使用同项目自动整理的事项和人工纠正的内容。":
+    "Local transcription does not send audio. Analysis and questions send relevant transcripts, context, keywords and project records to your configured analysis service. Analysis also uses automatic summaries and corrections from the same project.",
   "这段识别结果过短，请回听核对。":
     "This recognition result is unusually short. Listen and review it.",
   "本地转写组件不完整，请重新安装包含语音模型的版本":
@@ -483,6 +483,79 @@ export const messages = {
   主要导航: "Main navigation",
   会议库: "Meeting library",
   项目追踪: "Project tracking",
+  项目记忆: "Project memory",
+  项目概览: "Overview",
+  事项追踪: "Threads",
+  项目会议: "Meetings",
+  项目问答: "Ask project",
+  会前提纲: "Meeting prep",
+  会议周报: "Weekly brief",
+  "随会议分析自动更新。核实是可选操作，原文始终保留。":
+    "Updates with meeting analysis. Verification is optional. Original evidence stays available.",
+  "提纲根据未完成的待办整理，优先列出你关注的事项。":
+    "Based on open actions, with followed threads first.",
+  "按会议日期整理，仅包含项目会议中提及的内容。":
+    "Based on project meetings, grouped by meeting date.",
+  会议中的新说法: "New statement",
+  最近进展: "Recent updates",
+  最近会议: "Recent meetings",
+  重点关注: "Following",
+  取消关注: "Unfollow",
+  关注事项: "Follow",
+  "点星标关注事项，后续进展会优先出现在这里。":
+    "Star a thread to keep its updates here.",
+  查看全部事项: "Browse threads",
+  下次先问: "Ask next time",
+  上次定下了什么: "Last decision",
+  查看来龙去脉: "View history",
+  "AI 整理": "AI summary",
+  已人工核实: "Verified",
+  已纠正: "Corrected",
+  会上已报告完成: "Reported complete",
+  原决定已调整: "Superseded",
+  新增待办: "New action",
+  待办有进展: "Action updated",
+  连续三场未见更新: "No update in three meetings",
+  与已核实记录不同: "Differs from verified record",
+  保留已核实记录: "Keep verified record",
+  核实新说法: "Review new version",
+  标为已核实: "Mark as verified",
+  核实会议原话: "Verify meeting statement",
+  核实这条记录: "Verify record",
+  纠正: "Correct",
+  纠正事项描述: "Correct description",
+  恢复自动整理: "Revert to automatic wording",
+  "只修改项目记忆中的描述，原始纪要和核实记录保持不变。":
+    "Applies to the memory description only. Minutes and verified records stay unchanged.",
+  目前没有要跟进的待办: "No open actions to follow up",
+  还没有项目记忆: "No project memory yet",
+  "把会议归入项目并生成分析，进展与决策就会自动出现在这里。":
+    "Assign a meeting to a project and analyze it to see its updates and decisions here.",
+  没有匹配的事项: "No matching threads",
+  搜索事项与历史: "Search threads and history",
+  长期未更新: "No recent update",
+  全部事项: "All threads",
+  已核实: "Verified",
+  显示更多事项: "Show more threads",
+  建议提问: "Suggested questions",
+  已定事项: "Decisions to remember",
+  复制提纲: "Copy agenda",
+  复制周报: "Copy brief",
+  "复制失败，请手动复制": "Copy failed. Please copy manually.",
+  本周: "This week",
+  上周: "Last week",
+  本周进展: "Progress",
+  该周没有会议更新: "No updates this week",
+  待跟进: "Follow up",
+  已报告完成: "Reported complete",
+  决定变化: "Decision changes",
+  尚无会议: "No meetings yet",
+  查看项目记忆: "View project memory",
+  "项目记忆已变化，请刷新后重试":
+    "Project memory changed. Refresh and try again.",
+  最近一次讨论: "Last discussed",
+  "核实已有原文的待办和决策，项目记忆会随会议分析自动更新。":
+    "Project memory updates with each analysis. Verify tasks and decisions only when useful.",
   有据问答: "Ask your meetings",
   项目: "Project",
   未归入项目: "No project",
@@ -1031,8 +1104,8 @@ export const messages = {
   "Qwen 识别画面时优先关闭思考。选择“跟随服务设置”时，Qwen 提取事实和组织章节的首次请求也会尝试关闭思考。审核和纪要仍使用上方设置。":
     "Qwen first tries frame recognition without thinking. With the service default, Qwen also tries initial fact extraction and section grouping without thinking. Verification and minutes use the setting above.",
   数据发送范围: "Data sharing",
-  "转录会发送所选会议音频、背景和关键词。分析会发送相关转录、背景、关键词、模板要求、校对的姓名映射及项目记录；问答会发送检索到的转录内容。远程服务的数据保留规则由你配置的服务提供方决定。":
-    "Transcription sends selected audio, context and keywords. Analysis sends relevant transcripts, context, keywords, template instructions, reviewed speaker names and project records. Questions send retrieved transcripts. Data retention is governed by your configured service provider.",
+  "转录会发送所选会议音频、背景和关键词。分析会发送相关转录、背景、关键词、模板要求、校对的姓名映射及项目记忆（含自动整理和人工纠正的内容）。问答会发送检索到的转录内容。远程服务的数据保留规则由你配置的服务提供方决定。":
+    "Transcription sends selected audio, context and keywords. Analysis sends relevant transcripts, context, keywords, template instructions, reviewed speaker names and project memory, including automatic summaries and corrections. Questions send retrieved transcripts. Data retention is governed by your configured service provider.",
   "我了解上述发送内容，并允许向配置的服务发送。":
     "I understand and allow this data to be sent to the configured services.",
   "允许向上述分析服务发送选中的关键画面和画面观察，用于录像分析。":

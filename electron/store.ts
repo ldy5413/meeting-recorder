@@ -7,6 +7,8 @@ import { dirname } from "node:path";
 import { z } from "zod";
 import { builtinTemplates, contextOf } from "../shared/analysis";
 import { frameEvidenceText } from "../shared/visual";
+import { projectMemory, meetingDate } from "../shared/project-memory";
+import type { MemoryEdit } from "../shared/types";
 import { isAnonymousSpeakerLabel } from "../shared/speakers";
 import type {
   AmbientCandidate,
@@ -691,16 +693,109 @@ export class Store {
       ),
     );
   }
-  snapshot(m: Meeting): AnalysisSnapshot {
+  private memory(projectId: string, before?: Meeting) {
+    const projects = [this.get<Project>("projects", projectId)];
+    const meetings = this.db
+      .prepare(
+        "SELECT data FROM meetings WHERE json_extract(data,'$.projectId')=?",
+      )
+      .all(projectId)
+      .map((row) => JSON.parse(row.data as string) as Meeting)
+      .filter(
+        (m) =>
+          !before ||
+          (m.id !== before.id &&
+            Date.parse(meetingDate(m)) <= Date.parse(meetingDate(before))),
+      );
+    return projectMemory(
+      { projects, meetings, records: this.all<RecordItem>("records") },
+      projectId,
+    );
+  }
+  editMemory(projectId: string, itemId: string, edit: MemoryEdit) {
+    const p = this.get<Project>("projects", projectId);
+    const item = this.memory(projectId).find((i) => i.id === itemId);
+    if (!item || ("dismiss" in edit && item.latest.key !== edit.dismiss))
+      throw new Error("项目记忆已变化，请刷新后重试");
+    p.memory ??= {};
+    const settings = (p.memory[itemId] ??= {});
+    if ("follow" in edit) settings.follow = edit.follow;
+    if ("correction" in edit)
+      settings.correction = edit.correction ?? undefined;
+    if ("dismiss" in edit) settings.dismiss = edit.dismiss;
+    this.put("projects", p);
+  }
+  private contextRecords(
+    m: Meeting,
+    budget: number,
+  ): AnalysisSnapshot["records"] {
+    if (!m.projectId) return [];
+    const items = this.memory(m.projectId, m);
+    // Only send compact, project-scoped hints. Never embed earlier analyses
+    // or their evidence in each successive meeting snapshot.
+    const records: AnalysisSnapshot["records"] = items.flatMap((i) =>
+      i.verified
+        ? [
+            {
+              ...i.verified,
+              text: i.text,
+              status: i.status,
+              corrected: i.correction ? true : undefined,
+              ...(!i.display.verified || i.correction
+                ? {
+                    verifiedText: i.verified.text,
+                    verifiedStatus: i.verified.status,
+                  }
+                : {}),
+              history: [],
+              evidence: [],
+            },
+          ]
+        : [],
+    );
+    // AI hints share at most a fifth of the remaining UTF-8 budget. Never
+    // let a long backlog crowd out the current meeting or verified records.
+    let remaining = Math.min(
+      12000,
+      (budget - Buffer.byteLength(JSON.stringify(records))) / 5,
+    );
+    for (const i of items.sort(
+      (a, b) =>
+        Number(b.follow) - Number(a.follow) ||
+        Number(a.status !== "open") - Number(b.status !== "open"),
+    )) {
+      if (i.verified) continue;
+      const hint: AnalysisSnapshot["records"][number] = {
+        corrected: i.correction ? true : undefined,
+        id: i.id,
+        projectId: i.projectId,
+        kind: i.kind,
+        meetingId: i.latest.meetingId,
+        text: i.text,
+        owner: i.owner,
+        due: i.due,
+        status: i.status,
+        version: 0,
+        history: [],
+        evidence: [],
+      };
+      const size = Buffer.byteLength(JSON.stringify(hint)) + 1;
+      if (size > remaining) continue;
+      records.push(hint);
+      remaining -= size;
+    }
+    return records;
+  }
+  snapshot(m: Meeting, budget = 65536): AnalysisSnapshot {
     const context = contextOf(m.context);
     const template = this.templates().find((t) => t.id === context.templateId);
     if (!template) throw new Error("模板已删除，请重新选择");
+    const base = { ...context, template, speakers: m.speakers };
     return structuredClone({
-      ...context,
-      template,
-      speakers: m.speakers,
-      records: this.all<RecordItem>("records").filter(
-        (r) => r.projectId === m.projectId,
+      ...base,
+      records: this.contextRecords(
+        m,
+        budget - 4000 - Buffer.byteLength(JSON.stringify(base)),
       ),
     });
   }
@@ -799,10 +894,35 @@ export class Store {
       if (a.version !== m.version) throw new Error("分析已过期，请重新生成");
       if (a.visual && a.visual.revision !== m.video?.revision)
         throw new Error("画面选择已改变，请重新分析");
+      const records = this.all<RecordItem>("records");
+      // Re-resolve the target even if a newer set of followed items now fills the budget.
+      const target =
+        c.targetId && a.recordVersions?.[c.targetId] === 0
+          ? this.memory(m.projectId, m).find(
+              (i) => i.id === c.targetId && !i.verified,
+            )
+          : undefined;
+      const aiTarget: RecordItem | undefined = target
+        ? {
+            id: target.id,
+            projectId: m.projectId,
+            meetingId: m.id,
+            kind: target.kind,
+            status: "open",
+            text: target.text,
+            owner: target.owner,
+            due: target.due,
+            history: [],
+            evidence: [],
+            version: 0,
+          }
+        : undefined;
+      if (aiTarget && records.some((r) => r.id === aiTarget.id))
+        throw new Error("项目记录已被其他会议更新，请重新分析");
       validateClaims(
         [c],
         m.segments,
-        this.all<RecordItem>("records"),
+        aiTarget ? [...records, aiTarget] : records,
         m.speakers,
         a.visual?.frames,
       );
@@ -811,7 +931,7 @@ export class Store {
         throw new Error("此建议已确认");
       let r: RecordItem;
       if (c.targetId) {
-        r = this.get<RecordItem>("records", c.targetId);
+        r = aiTarget ?? this.get<RecordItem>("records", c.targetId);
         if (r.projectId !== m.projectId || r.kind !== c.kind)
           throw new Error("目标记录不属于此项目或类型不符");
         if (a.recordVersions && a.recordVersions[r.id] !== r.version)
@@ -832,15 +952,20 @@ export class Store {
         r.version++;
       } else {
         if (c.change !== "new") throw new Error("更新建议缺少目标记录");
-        const duplicate = this.all<RecordItem>("records").find(
+        const duplicate = records.find(
           (r) =>
             r.projectId === m.projectId &&
             r.kind === c.kind &&
             r.text.replace(/\s/g, "") === c.text.replace(/\s/g, ""),
         );
         if (duplicate) throw new Error("已有相同记录，请重新分析生成更新建议");
+        const item = this.memory(m.projectId).find((i) =>
+          i.events.some((e) => e.key === key),
+        );
+        if (item?.verified || records.some((r) => r.id === item?.id))
+          throw new Error("已有相同记录，请重新分析生成更新建议");
         r = {
-          id: randomUUID(),
+          id: item?.id ?? randomUUID(),
           projectId: m.projectId,
           meetingId: id,
           kind: c.kind as "todo" | "decision",

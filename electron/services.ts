@@ -869,7 +869,12 @@ export class Services {
             }
           : undefined,
       useVisuals: visual,
-      snapshot: snapshot ?? this.store.snapshot(m),
+      snapshot:
+        snapshot ??
+        this.store.snapshot(
+          m,
+          this.config().contextBudget - (visual ? 8192 : 0),
+        ),
       status: "queued",
       step: "准备",
       error: null,
@@ -1069,7 +1074,10 @@ export class Services {
       let resultMeeting: Meeting | undefined;
       let pendingConfirmations = 0; // Count only the newly generated version.
       let chapterOutage: string | undefined;
-      j.snapshot ??= this.store.snapshot(m);
+      j.snapshot ??= this.store.snapshot(
+        m,
+        this.config().contextBudget - (j.useVisuals ? 8192 : 0),
+      );
       save();
       if (m.version !== j.version) throw new Error("转录版本已改变");
       const localSpeech = async () => {
@@ -1454,6 +1462,7 @@ export class Services {
           "转录可能有识别错误、断句错误或缺失说话人。禁止把疑似错词擅自改成专业事实；无法确定的技术含义略去或明确标为待校对。owner 只有在原文明示某人承担该具体任务时填写：被称呼、被感谢、收到文章或出现姓名均不代表任务归属；代词指向不清时为 null。due 只有在明确约定该任务完成时间时填写；会议日期、周末打扰等寒暄不是截止时间。todo 必须有明确要执行的具体行动，寒暄、愿望、问题和泛泛讨论不能生成待办。decision 必须有明确决定或接受的证据；我觉得、建议、倾向、可以吗、对吧等单方意见默认 suggestion，除非引用同时包含明确同意或采纳。划掉讨论项、讨论没有问题、议题结束不代表实际工作完成，不可写成完成状态。每一项文字的条件、数值、因果解释都必须由所选引用直接支持，引用不足则缩短结论，不补充推断。";
         // Fit existing records too; never silently drop records and create duplicate tasks.
         const commonContextRules =
+          "records 仅是同项目的关联线索，verified=false 表示未核实的历史整理。不得将线索作为本次证据。仅在同一事项明确有后续时用原 id 作 targetId；同名但对象不同或关联不明时不得强行合并。未提到的事项不输出，不推断完成、延期或取消。" +
           "speaker-1、speaker-2、unknown 等是系统分配的匿名标签，不是姓名，不得填写为 owner。无人工确认姓名映射时，即使原文使用我/I，也将 owner 设为 null；不要通过大小写变体或翻译标签绕过限制。" +
           "背景和关键词仅辅助理解，绝不是会议事实证据。模板和补充要求只影响组织、重点和详略，不能取消事实审核。姓名映射是已校对的说话人身份，不可从背景名单推断声纹身份或负责人。结论只能由提供的转录或画面引用支持，背景中的未讨论事项必须忽略。负责人姓名允许来自人工姓名映射，但对应引用必须明确说话人以我或I承诺本人承担该具体任务；提及他人的工作不代表本人负责。此规则补充原文字面姓名规则。";
         let selectMeetingTopics:
@@ -1603,6 +1612,10 @@ export class Services {
                   kind: r.kind,
                   text: r.text,
                   status: r.status,
+                  verified: r.version > 0 && r.verifiedText === undefined,
+                  verifiedText: r.verifiedText,
+                  verifiedStatus: r.verifiedStatus,
+                  corrected: r.corrected,
                 })),
               },
               (value) => {

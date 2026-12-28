@@ -23,6 +23,7 @@ import {
   VideoSchema,
   ContextSchema,
   SettingsSchema,
+  MemorySettingsSchema,
   MeetingMinutesSchema,
 } from "../shared/types";
 import { ResolvedLanguageSchema } from "../shared/language";
@@ -248,6 +249,8 @@ export async function stageRestore(archive: string, library: string) {
       for (const table of ["projects", "records", "jobs"]) {
         for (const row of db.prepare(`SELECT id,data FROM ${table}`).all()) {
           const value = JSON.parse(row.data as string);
+          if (table === "projects" && value.memory !== undefined)
+            MemorySettingsSchema.parse(value.memory);
           if (table === "projects" && value.context)
             ContextSchema.parse(value.context);
           if (table === "jobs" && value.language)

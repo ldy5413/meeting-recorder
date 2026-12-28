@@ -159,6 +159,10 @@ test("library filters, historical evidence and long transcript edits remain isol
     await sidebar(page)
       .getByRole("button", { name: "项目甲", exact: true })
       .click();
+    await page
+      .getByRole("navigation")
+      .getByRole("button", { name: "项目会议" })
+      .click();
     await expect(page.locator(".meeting-row")).toHaveCount(2);
     await page.screenshot({ path: "test-results/redesign-library.png" });
     await page.getByRole("button", { name: "待处理", exact: true }).click();
@@ -262,7 +266,7 @@ test("library filters, historical evidence and long transcript edits remain isol
   }
 });
 
-test("project tracking reviews the latest proposals by full identity and retains confirmed history", async () => {
+test("project memory works without approvals and retains evidence, corrections and optional verification", async () => {
   const f = fixture();
   const app = await electron.launch({
     args: [".", "--lang=zh-CN"],
@@ -270,26 +274,63 @@ test("project tracking reviews the latest proposals by full identity and retains
   });
   try {
     const page = await app.firstWindow();
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await sidebar(page)
-      .getByRole("button", { name: "项目追踪", exact: true })
+      .getByRole("button", { name: "项目记忆", exact: true })
       .click();
-    await expect(page.locator("tbody tr")).toHaveCount(3);
+    const threads = page.locator(".memory-thread");
+    await expect(threads).toHaveCount(3);
     await expect(page.getByText("旧分析，不应重新混入待确认集合")).toHaveCount(
       0,
     );
+    await expect(page.getByText("待确认建议")).toHaveCount(0);
     await page.getByLabel("追踪项目").selectOption(f.alpha.id);
-    await expect(page.locator("tbody tr")).toHaveCount(2);
+    await expect(threads).toHaveCount(2);
+    await threads.first().getByRole("button", { name: "关注事项" }).click();
+    await expect(
+      threads.first().getByRole("button", { name: "取消关注" }),
+    ).toBeVisible();
+    await page.screenshot({ path: "test-results/memory-overview.png" });
     await page
-      .locator("tbody tr")
-      .first()
-      .getByRole("button", { name: "核对确认" })
+      .getByRole("navigation")
+      .getByRole("button", { name: "会前提纲" })
       .click();
+    await expect(threads.first()).toContainText("进展如何");
+    await threads.first().locator(".memory-trigger").click();
+    await threads
+      .first()
+      .getByRole("button", { name: "纠正", exact: true })
+      .click();
+    await page.getByLabel("纠正事项描述").fill("核实首批试用名单");
+    await threads
+      .first()
+      .getByRole("button", { name: "保存", exact: true })
+      .click();
+    await expect(threads.first().locator(".memory-trigger")).toContainText(
+      "核实首批试用名单",
+    );
+    await page.reload();
+    await sidebar(page)
+      .getByRole("button", { name: "项目甲", exact: true })
+      .click();
+    await expect(page.locator(".memory-hero")).toContainText(
+      "核实首批试用名单",
+    );
+    expect(
+      await page.evaluate(
+        async () =>
+          (await (window as any).meeting.invoke({ op: "state" })).records,
+      ),
+    ).toHaveLength(0);
+    await page.getByRole("button", { name: "事项追踪", exact: true }).click();
+    await threads.first().locator(".memory-trigger").click();
+    await threads.first().getByRole("button", { name: "核实会议原话" }).click();
     await expect(page.getByRole("dialog").getByRole("textbox")).toHaveCount(0);
     await expect(page.getByRole("dialog")).toContainText("负责人：未明确");
     await page
-      .getByRole("button", { name: "确认加入项目", exact: true })
+      .getByRole("button", { name: "核实这条记录", exact: true })
       .click();
-    await expect(page.locator("tbody tr")).toHaveCount(1);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     const records = await page.evaluate(
       async () =>
         (await (window as any).meeting.invoke({ op: "state" })).records,
@@ -301,17 +342,29 @@ test("project tracking reviews the latest proposals by full identity and retains
       due: null,
       status: "open",
     });
-    await page.getByRole("button", { name: "全部记录", exact: true }).click();
-    await expect(page.locator("tbody tr")).toHaveCount(1);
-    await page.getByText("查看详情 · 变更历史 1", { exact: true }).click();
-    await expect(page.locator(".history")).toContainText(
+    await page.getByLabel("项目记录筛选").selectOption("verified");
+    await expect(threads).toHaveCount(1);
+    await expect(threads.first().locator(".memory-history")).toContainText(
       f.current.analyses[1].claims[0].text,
+    );
+    await expect(threads.first().locator(".memory-trigger")).toContainText(
+      "核实首批试用名单",
     );
     await page.screenshot({ path: "test-results/redesign-tracking.png" });
     await page.getByLabel("追踪项目").selectOption(f.beta.id);
-    await expect(page.locator("tbody tr")).toHaveCount(0);
-    await page.getByRole("button", { name: "待确认", exact: true }).click();
-    await expect(page.locator("tbody tr")).toHaveCount(1);
+    await expect(threads).toHaveCount(1);
+    await page.setViewportSize({ width: 820, height: 900 });
+    await page.evaluate(() =>
+      localStorage.setItem("meeting-recorder:theme", "night"),
+    );
+    await page.reload();
+    await sidebar(page)
+      .getByRole("button", { name: "项目乙", exact: true })
+      .click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "night");
+    await expect(page.locator(".memory-hero")).toBeVisible();
+    await noOverflow(page);
+    await page.screenshot({ path: "test-results/memory-narrow.png" });
     await page
       .locator(".heading-actions")
       .getByRole("button", { name: "项目默认设置" })
@@ -320,7 +373,8 @@ test("project tracking reviews the latest proposals by full identity and retains
       f.beta.id,
     );
     await page.keyboard.press("Escape");
-    await page.locator("tbody .evidence button").click();
+    await threads.first().locator(".memory-trigger").click();
+    await threads.first().locator(".evidence button").click();
     await expect(
       page.getByRole("heading", { name: f.other.title, exact: true }),
     ).toBeVisible();
