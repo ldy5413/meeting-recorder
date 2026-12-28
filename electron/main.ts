@@ -42,6 +42,8 @@ import { RecordingOverlay } from "./recording-overlay";
 import { watchMeetingCalls } from "./call-activity";
 import {
   RequestSchema,
+  type AskProgress,
+  type AskTurn,
   SettingsSchema,
   SegmentSchema,
   type Meeting,
@@ -685,7 +687,10 @@ app.whenReady().then(async () => {
     ]);
     return { models, prefs, revision };
   };
-  const dispatch = async (input: unknown) => {
+  const dispatch = async (
+    input: unknown,
+    progress?: (value: AskProgress) => void,
+  ) => {
     try {
       const r = RequestSchema.parse(input);
       if (maintenance) throw new Error("正在备份或恢复，请稍后");
@@ -1304,15 +1309,33 @@ app.whenReady().then(async () => {
           case "evidence.resolve":
             value = store.resolveEvidence(r.evidence);
             break;
-          case "ask":
-            value = await services.ask(
-              r.question,
-              r.projectId,
-              r.meetingId,
-              r.from,
-              r.to,
-            );
+          case "ask.list":
+            value = store.conversations.list();
             break;
+          case "ask.open":
+            value = store.conversations.open(r.threadId);
+            break;
+          case "ask.delete":
+            store.conversations.delete(r.threadId);
+            break;
+          case "ask": {
+            const respond = (history: AskTurn[]) =>
+              services.ask(r.question, r.projectId, r.meetingId, r.from, r.to, {
+                full: r.full,
+                progress,
+                history,
+              });
+            value = r.threadId
+              ? await store.conversations.send(
+                  r.threadId,
+                  r,
+                  r.question,
+                  !!r.full,
+                  respond,
+                )
+              : await respond([]);
+            break;
+          }
           case "export": {
             const m = store.get<Meeting>("meetings", r.id),
               out = await dialog.showSaveDialog(win, {
@@ -1430,15 +1453,27 @@ app.whenReady().then(async () => {
       return { ok: false, error, errorMessage: describeMessage(error) };
     }
   };
-  ipcMain.handle("meeting:request", async (event, input) => {
-    if (
-      event.sender !== win.webContents ||
-      event.senderFrame !== win.webContents.mainFrame ||
-      event.senderFrame.url !== page
-    )
-      return { ok: false, error: "未授权的界面" };
-    return dispatch(input);
-  });
+  ipcMain.handle(
+    "meeting:request",
+    async (event, input, requestId?: string) => {
+      if (
+        event.sender !== win.webContents ||
+        event.senderFrame !== win.webContents.mainFrame ||
+        event.senderFrame.url !== page
+      )
+        return { ok: false, error: "未授权的界面" };
+      const frame = event.senderFrame;
+      return dispatch(
+        input,
+        requestId
+          ? (value) => {
+              if (!frame.detached && frame.url === page)
+                frame.send("meeting:ask-progress", requestId, value);
+            }
+          : undefined,
+      );
+    },
+  );
   if (!app.isPackaged && process.env.MEETING_DEV_BROWSER === "1") {
     const fixtureFiles: Record<string, string | undefined> = {
       july: process.env.MEETING_DEV_FIXTURE_JULY,

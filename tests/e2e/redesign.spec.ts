@@ -340,13 +340,35 @@ test("project tracking reviews the latest proposals by full identity and retains
 test("independent ask uses desktop scope and dates, clears previous answers and resolves evidence", async () => {
   const f = fixture();
   const requests: any[] = [];
+  let finish!: () => void;
+  const release = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const part of req) body += part;
-    const input = JSON.parse(JSON.parse(body).messages[1].content);
+    const request = JSON.parse(body);
+    const input = JSON.parse(request.messages[1].content);
     if (languageHttpFixture(input, res)) return;
     requests.push(input);
     const segment = input.segments[0];
+    if (requests.length > 1 && request.stream) {
+      res.writeHead(400).end("stream unsupported");
+      return;
+    }
+    if (requests.length === 1 && request.stream) {
+      res.setHeader("Content-Type", "text/event-stream");
+      const chunk = (content: string, finish_reason?: string) =>
+        res.write(
+          `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason }] })}\n\n`,
+        );
+      const evidence = [{ segmentId: segment.id, quote: segment.text }];
+      chunk(`{"evidence":${JSON.stringify(evidence)},"text":"合成服务回答：`);
+      await release;
+      chunk('负责人尚未明确。"}', "stop");
+      res.end("data: [DONE]\n\n");
+      return;
+    }
     res.setHeader("Content-Type", "application/json");
     res.end(
       JSON.stringify({
@@ -355,7 +377,9 @@ test("independent ask uses desktop scope and dates, clears previous answers and 
             finish_reason: "stop",
             message: {
               content: JSON.stringify({
-                text: "合成服务回答：负责人尚未明确。",
+                text: input.question.includes("截止时间")
+                  ? `会议中提到了核对任务，但还没有明确截止日期。[${segment.id}]`
+                  : `负责人尚未明确。[${segment.id}]`,
                 evidence: [{ segmentId: segment.id, quote: segment.text }],
               }),
             },
@@ -393,9 +417,18 @@ test("independent ask uses desktop scope and dates, clears previous answers and 
     await expect(
       page.getByRole("button", { name: "✧ 查询原文并回答" }),
     ).toBeDisabled();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("button", { name: "整个项目" }).click();
+    await page.getByLabel("选择项目").selectOption(`project:${f.alpha.id}`);
+    await expect(page.locator(".qa-count")).toHaveText("2 场会议");
     await page.getByLabel("会议范围").selectOption(`meeting:${f.current.id}`);
+    await page.screenshot({ path: "test-results/ask-new.png" });
     await page.getByLabel("你的问题").fill("负责人");
     await page.getByRole("button", { name: "✧ 查询原文并回答" }).click();
+    await expect(page.locator(".answer")).toContainText("已选 2 个片段");
+    await expect(page.locator(".answer")).toContainText("合成服务回答：");
+    await expect(page.locator(".answer")).toContainText("尚未完成核验");
+    finish();
     await expect(page.locator(".answer")).toContainText(
       "合成服务回答：负责人尚未明确。",
     );
@@ -407,18 +440,81 @@ test("independent ask uses desktop scope and dates, clears previous answers and 
     await expect(page.locator(".answer small")).toContainText(
       "已核对 2 个候选片段",
     );
-    await page.screenshot({ path: "test-results/redesign-ask.png" });
+    const ask = async (text: string) => {
+      await page.getByLabel("你的问题").fill(text);
+      await page.getByLabel("你的问题").press("Enter");
+      await expect(page.locator(".qa-question").last()).toHaveText(text);
+      await expect(page.locator(".qa-progress")).toHaveCount(0);
+    };
+    await ask("那什么时候完成？");
+    expect(requests).toHaveLength(3);
+    expect(requests.at(-1).history).toEqual([
+      { question: "负责人", answer: "合成服务回答：负责人尚未明确。" },
+    ]);
+    await expect(page.locator(".answer")).toHaveCount(2);
+    await page.getByRole("button", { name: "指定日期" }).click();
     await page.getByLabel("开始日期").fill("2099-01-01");
     await expect(page.locator(".answer")).toHaveCount(0);
-    await page.getByRole("button", { name: "✧ 查询原文并回答" }).click();
+    await ask("负责人");
     await expect(page.locator(".answer")).toContainText("没有匹配的转录片段");
-    expect(requests).toHaveLength(1);
-    await page.getByLabel("开始日期").fill("");
+    expect(requests).toHaveLength(3);
+    await page.getByRole("button", { name: "整个项目" }).click();
+    await expect(page.getByLabel("会议范围")).toHaveValue(
+      `project:${f.alpha.id}`,
+    );
+    await expect(page.getByLabel("开始日期")).toHaveCount(0);
+    await page.getByLabel("逐段核对全部原文（较慢）").check();
+    await ask("总结会议");
+    expect(
+      new Set(requests.at(-1).segments.map((s: any) => s.meetingId)),
+    ).toEqual(new Set([f.current.id, f.long.id]));
+    expect(requests.at(-1).history).toBeUndefined();
     await page.getByLabel("会议范围").selectOption(`project:${f.beta.id}`);
     await expect(page.locator(".answer")).toHaveCount(0);
-    await page.getByRole("button", { name: "✧ 查询原文并回答" }).click();
+    await ask("负责人");
     await expect(page.locator(".answer")).toContainText("已核对 1 个候选片段");
-    await page.locator(".answer .evidence button").click();
+    expect(requests.at(-1).history).toBeUndefined();
+    await page.getByLabel("逐段核对全部原文（较慢）").check();
+    await expect(page.locator(".answer")).toHaveCount(1);
+    await ask("那截止时间确定了吗？");
+    await expect(page.locator(".answer").last()).toContainText(
+      "已逐段核对全部 1 个转录片段",
+    );
+    await page.reload();
+    await sidebar(page)
+      .getByRole("button", { name: "有据问答", exact: true })
+      .click();
+    await expect(page.locator(".qa-open")).toHaveCount(4);
+    await expect(page.locator(".answer")).toHaveCount(2);
+    await expect(page.locator(".answer").last()).toContainText(
+      "明确截止日期。[1]",
+    );
+    await page.screenshot({ path: "test-results/redesign-ask.png" });
+    for (const width of [1050, 800, 640]) {
+      await page.setViewportSize({ width, height: 760 });
+      await noOverflow(page);
+      await expect(page.getByLabel("你的问题")).toBeInViewport({ ratio: 1 });
+      await expect(
+        page.getByRole("button", { name: "✧ 查询原文并回答" }),
+      ).toBeInViewport({ ratio: 1 });
+    }
+    await page.screenshot({ path: "test-results/ask-small.png" });
+    await page.getByRole("button", { name: "对话历史" }).click();
+    await page.locator(".qa-open").last().click();
+    await expect(page.getByLabel("会议范围")).toHaveValue(
+      `meeting:${f.current.id}`,
+    );
+    await expect(page.locator(".qa-question").last()).toHaveText(
+      "那什么时候完成？",
+    );
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("button", { name: "新建对话" }).click();
+    await expect(page.locator(".answer")).toHaveCount(0);
+    await page.locator(".qa-remove").last().click();
+    await page.getByRole("button", { name: "确认删除" }).click();
+    await expect(page.locator(".qa-open")).toHaveCount(3);
+    await page.locator(".qa-open").first().click();
+    await page.locator(".answer .evidence button").last().click();
     await expect(
       page.getByRole("heading", { name: f.other.title, exact: true }),
     ).toBeVisible();
@@ -426,6 +522,7 @@ test("independent ask uses desktop scope and dates, clears previous answers and 
       f.other.segments[0].text,
     );
   } finally {
+    finish();
     await app.close();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));

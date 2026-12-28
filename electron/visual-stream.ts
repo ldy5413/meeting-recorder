@@ -52,6 +52,7 @@ function repeatsAt(text: string, end: number) {
 export async function readVisualStream(
   body: ReadableStream<Uint8Array>,
   images: number,
+  onContent?: (content: string) => void,
 ) {
   const message = { content: "", reasoning: "", reasoning_content: "" };
   let usage, finish_reason;
@@ -60,7 +61,10 @@ export async function readVisualStream(
   for await (const data of events(body)) {
     if (data.trim() === "[DONE]") break;
     const event = JSON.parse(data);
-    if (event.error) throw new Error("画面识别流返回服务错误");
+    if (event.error)
+      throw new Error(
+        onContent ? "问答流返回服务错误" : "画面识别流返回服务错误",
+      );
     if (event.usage) usage = event.usage;
     const choice = event.choices?.[0];
     if (!choice) continue;
@@ -70,6 +74,7 @@ export async function readVisualStream(
       if (typeof part !== "string" || !part) continue;
       const start = message[key].length;
       const text = (message[key] += part);
+      if (key === "content") onContent?.(text);
       for (
         let end = start - (start % 128) + 128;
         end <= text.length;

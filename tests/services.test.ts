@@ -524,7 +524,7 @@ test("real HTTP task contract, upload, transcript save, grounded analysis and pr
     assert.equal(store.all("records").length, 1);
     const answer = await services.ask("SQLite", project.id, null, "", "");
     assert.equal(answer.evidence[0].segmentId, segment.id);
-    assert.equal(chatCalls, 7); // Includes report and answer language resolution.
+    assert.equal(chatCalls, 6); // Only report generation needs a separate language request.
     const checkpoint = JSON.parse(store.get<Job>("jobs", a.id).checkpoint![0]);
     assert.ok(checkpoint.generationRaw);
     assert.ok(checkpoint.verificationRaw);

@@ -355,6 +355,20 @@ export const messages = {
     "There are no frames or transcript to analyze in this video.",
   完成: "Complete",
   没有匹配的转录片段: "No matching transcript segments",
+  "逐段核对全部原文（较慢）": "Check every transcript segment (slower)",
+  "正在生成回答，尚未完成核验…":
+    "Drafting the answer. Verification is pending…",
+  "正在汇总各批回答…": "Combining answers across batches…",
+  "已选 {p0} 个片段，本轮已完成 {p1}/{p2} 批":
+    "Selected {p0} segments. Completed {p1}/{p2} batches this round.",
+  "已逐段核对全部 {p0} 个转录片段，分 {p1} 批处理。":
+    "Checked all {p0} transcript segments in {p1} batches.",
+  "已核对 {p0} 个候选片段，分 {p1} 批处理；本地检索命中 {p2} 个片段。":
+    "Checked {p0} candidate segments in {p1} batches out of {p2} local matches.",
+  "问答流中断或重复，请重试":
+    "The answer stream stopped or repeated itself. Try again.",
+  问答流返回服务错误:
+    "The service returned an error while streaming the answer.",
   "检索并核对 {p0} 个片段": "Searched and checked {p0} segments",
   "回答汇总未收敛，请缩小日期范围":
     "Answer reduction did not converge. Narrow the date range.",
@@ -1101,6 +1115,39 @@ export const messages = {
   "开始日期不能晚于结束日期。": "Start date cannot be after end date.",
   向会议提问: "Ask your meetings",
   你的问题: "Your question",
+  对话范围不一致: "The conversation scope has changed.",
+  请等待当前回答完成: "Wait for the current response to finish.",
+  "上次回答已中断，请重试": "The last response was interrupted. Try again.",
+  对话历史: "Conversations",
+  新建对话: "New chat",
+  整个项目: "Entire project",
+  指定日期: "Date range",
+  "{p0} 场会议": "Meetings: {p0}",
+  "{p0} 轮": "Turns: {p0}",
+  "想从会议中了解什么？": "What would you like to know?",
+  "选择一场会议或整个项目，回答可追溯到发言原文。":
+    "Choose a meeting or project to get answers linked to the transcript.",
+  "可以接着追问，也可以点击回答下方的引用回看原文。":
+    "Ask follow-up questions or open the citations to read the original transcript.",
+  "最近有哪些进展和变化？": "What progress has been made recently?",
+  "做出了哪些决定？": "Which decisions were made?",
+  "还有哪些待办，分别由谁负责？": "What tasks remain and who owns them?",
+  逐段核对: "All segments",
+  已复制: "Copied",
+  "此范围已不可用，仍可查看历史回答。":
+    "This scope is no longer available. You can still review past answers.",
+  "继续追问，或提出新的问题…": "Ask a follow-up or start a new question…",
+  换行: "for a new line",
+  核对中: "Checking",
+  发送: "Send",
+  "对话历史保存在本地会议库。追问时，最多附带最近三轮问答的节选。":
+    "Chats are saved locally. Follow-ups may send excerpts from the last three turns to your model.",
+  还没有对话: "No conversations yet",
+  "第一条提问会保存在这里，之后可以随时继续。":
+    "Your first question will appear here. Return any time to continue.",
+  范围不可用: "Unavailable scope",
+  删除对话: "Delete conversation",
+  "删除这段对话及所有问答？": "Delete this conversation and all its messages?",
   "例如：这个项目的技术方案发生过哪些变化？":
     "For example: How has this project's technical approach changed?",
   回答保留时间戳与原文依据: "Answers include timestamps and source evidence",

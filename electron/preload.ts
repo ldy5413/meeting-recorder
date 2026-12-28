@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Bridge, Request } from "../shared/types";
+import type { AskProgress, Bridge, Request } from "../shared/types";
 ipcRenderer.on("meeting:capture-stop", () =>
   window.dispatchEvent(new Event("meeting-stop-request")),
 );
@@ -22,12 +22,26 @@ contextBridge.exposeInMainWorld("meeting", {
     ipcRenderer.on("ambient:command", handle);
     return () => ipcRenderer.removeListener("ambient:command", handle);
   },
-  invoke: async (request: Request) => {
-    const result = await ipcRenderer.invoke("meeting:request", request);
-    if (!result.ok)
-      throw Object.assign(new Error(result.error), {
-        messageDescriptor: result.errorMessage,
-      });
-    return result.value;
+  invoke: async (request: Request, onAskProgress) => {
+    const id =
+      request.op === "ask" && onAskProgress ? crypto.randomUUID() : undefined;
+    const progress = (
+      _event: Electron.IpcRendererEvent,
+      requestId: string,
+      value: AskProgress,
+    ) => {
+      if (requestId === id) onAskProgress?.(value);
+    };
+    if (id) ipcRenderer.on("meeting:ask-progress", progress);
+    try {
+      const result = await ipcRenderer.invoke("meeting:request", request, id);
+      if (!result.ok)
+        throw Object.assign(new Error(result.error), {
+          messageDescriptor: result.errorMessage,
+        });
+      return result.value;
+    } finally {
+      if (id) ipcRenderer.removeListener("meeting:ask-progress", progress);
+    }
   },
 } satisfies Bridge);

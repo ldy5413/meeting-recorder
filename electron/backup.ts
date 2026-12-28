@@ -13,6 +13,7 @@ import {
 import { join, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Store } from "./store";
+import { validateConversations } from "./conversations";
 import { z } from "zod";
 import {
   Id,
@@ -142,6 +143,7 @@ export async function stageRestore(archive: string, library: string) {
         "1"
       )
         throw new Error("数据库版本不兼容");
+      validateConversations(db);
       for (const row of db.prepare("SELECT data FROM meetings").all()) {
         const m = z
           .object({

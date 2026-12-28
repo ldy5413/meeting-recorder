@@ -1,4 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
+import { searchTranscript } from "./ask-search";
+import { Conversations } from "./conversations";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -27,6 +29,7 @@ import type {
 import {
   SegmentSchema,
   type Meeting,
+  type AskTurn,
   type Project,
   type Job,
   type RecordItem,
@@ -72,6 +75,7 @@ export function checkEvidence(
 }
 export class Store {
   db: DatabaseSync;
+  readonly conversations: Conversations;
   constructor(
     public path: string,
     private preferences: () => Pick<
@@ -114,6 +118,7 @@ export class Store {
     this.db
       .prepare("INSERT OR IGNORE INTO meta VALUES (?,?)")
       .run("schema", "1");
+    this.conversations = new Conversations(this.db);
   }
   all<T>(table: "meetings" | "projects" | "jobs" | "records"): T[] {
     return this.db
@@ -767,6 +772,7 @@ export class Store {
     return interrupted;
   }
   recover() {
+    this.conversations.recover();
     const interrupted: Job[] = [];
     for (const m of this.all<Meeting>("meetings"))
       if (m.status === "recording") {
@@ -907,58 +913,46 @@ export class Store {
     meetingId: string | null,
     from: string,
     to: string,
+    full = false,
   ) {
-    const meetings = this.all<Meeting>("meetings").filter(
-      (m) =>
-        !m.deletedAt &&
-        (!projectId || m.projectId === projectId) &&
-        (!meetingId || m.id === meetingId) &&
-        (!from || calendarDate(m.occurredAt ?? m.created) >= from) &&
-        (!to || calendarDate(m.occurredAt ?? m.created) <= to),
-    );
-    const tokens = (
-      question.toLowerCase().match(/[a-z0-9_]+|[\p{Script=Han}]/gu) ?? []
-    ).filter((t) => !["的", "了", "吗", "是", "和", "有哪些"].includes(t));
-    const words = [...new Set(tokens)];
-    const historical = /历史|综述|总结|变化|进展|history|summary/i.test(
-      question,
-    );
-    const matched = new Set<string>();
-    // FTS5 trigram accelerates longer terms; LIKE also handles short Chinese words.
-    const lookup = this.db.prepare(
-      "SELECT id FROM segments_fts WHERE text LIKE ? ESCAPE '\\'",
-    );
-    for (const word of words.slice(0, 64))
-      for (const row of lookup.all(`%${word.replace(/[\\%_]/g, "\\$&")}%`))
-        matched.add(row.id as string);
-    const related = this.all<RecordItem>("records").filter(
-      (r) =>
-        (!projectId || r.projectId === projectId) &&
-        words.some((w) => r.text.toLowerCase().includes(w)),
-    );
-    for (const r of related)
-      for (const e of r.evidence) if (e.segmentId) matched.add(e.segmentId);
-    const ranked = meetings.flatMap((m) =>
-      m.segments
-        .filter((s) => historical || matched.has(s.id))
-        .map((s) => ({
-          ...s,
-          meetingId: m.id,
-          title: m.title,
-          date: m.occurredAt ?? m.created,
-          score:
-            words.reduce(
-              (n, t) => n + (s.text.toLowerCase().includes(t) ? 1 : 0),
-              0,
-            ) + (matched.has(s.id) ? 1 : 0),
-        })),
-    );
-    return (historical ? ranked : ranked.filter((s) => s.score > 0)).sort(
-      (a, b) =>
-        historical
-          ? a.date.localeCompare(b.date)
-          : b.score - a.score || a.date.localeCompare(b.date),
-    );
+    return this.retrieve(question, projectId, meetingId, from, to, full, [])
+      .matches;
+  }
+  retrieve(
+    question: string,
+    projectId: string | null,
+    meetingId: string | null,
+    from: string,
+    to: string,
+    full: boolean,
+    history: AskTurn[],
+  ) {
+    const rows = meetingId
+      ? this.db.prepare("SELECT data FROM meetings WHERE id=?").all(meetingId)
+      : projectId
+        ? this.db
+            .prepare(
+              "SELECT data FROM meetings WHERE json_extract(data,'$.projectId')=?",
+            )
+            .all(projectId)
+        : this.db.prepare("SELECT data FROM meetings").all();
+    const meetings = rows
+      .map((r): Meeting => JSON.parse(r.data as string))
+      .filter(
+        (m) =>
+          !m.deletedAt &&
+          (!projectId || m.projectId === projectId) &&
+          (!from || calendarDate(m.occurredAt ?? m.created) >= from) &&
+          (!to || calendarDate(m.occurredAt ?? m.created) <= to),
+      );
+    const projects = new Set(meetings.map((m) => m.projectId));
+    const records =
+      full || !meetings.length
+        ? []
+        : this.all<RecordItem>("records").filter((r) =>
+            projects.has(r.projectId),
+          );
+    return searchTranscript(question, meetings, records, full, history);
   }
   close() {
     this.db.close();

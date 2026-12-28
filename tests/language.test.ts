@@ -310,10 +310,7 @@ test("grounded answers follow the resolved question language and keep source quo
   const prompts: string[] = [];
   try {
     f.service.chat = async (system, data: any) => {
-      if (data.languageTask === "answer-language") {
-        const value = { locale: "en", noEvidence: "Insufficient evidence." };
-        return { raw: JSON.stringify(value), value };
-      }
+      assert.equal(data.languageTask, undefined);
       prompts.push(system);
       const source = data.segments[0];
       const value = {
@@ -323,9 +320,10 @@ test("grounded answers follow the resolved question language and keep source quo
       return { raw: JSON.stringify(value), value };
     };
     const answer = await f.service.ask("SQLite", null, f.meeting.id, "", "");
-    assert.ok(prompts.length > 0);
-    assert.ok(
-      prompts.every((prompt) => prompt.includes("OUTPUT LANGUAGE: en")),
+    assert.equal(prompts.length, 1);
+    assert.match(
+      prompts[0],
+      /explicit answer language.*language of the question.*Default to English/,
     );
     assert.match(answer.text, /The team decided/);
     assert.equal(answer.evidence[0].quote, f.meeting.segments[0].text);
@@ -472,15 +470,8 @@ test("question language resolution applies to no-evidence answers independently 
   const f = fixture("zh-CN");
   try {
     f.settings.uiLanguage = "zh-CN";
-    f.service.chat = async (_system, data: any) => {
-      assert.equal(data.languageTask, "answer-language");
-      assert.equal(data.question, "Please answer in English: UnmatchedQuery");
-      const value = {
-        locale: "en",
-        noEvidence: "The transcripts do not provide enough evidence.",
-      };
-      return { raw: JSON.stringify(value), value };
-    };
+    f.service.chat = async () =>
+      assert.fail("An empty English search needs no request");
     const answer = await f.service.ask(
       "Please answer in English: UnmatchedQuery",
       null,

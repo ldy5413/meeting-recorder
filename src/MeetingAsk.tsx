@@ -1,7 +1,35 @@
-import { localizeMessage, t } from "./i18n";
-import { useRef, useState, type ReactNode } from "react";
-import type { Answer, Evidence, Request, State } from "../shared/types";
-import { Icon, PageHeading } from "./AppShell";
+import { localizeMessage, t, uiLocale } from "./i18n";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type {
+  AskProgress,
+  AskThread,
+  AskTurn,
+  AskScope,
+  Bridge,
+  Evidence,
+  State,
+} from "../shared/types";
+import { Icon } from "./AppShell";
+
+const scopeOf = (s: AskScope) =>
+  s.projectId ? `project:${s.projectId}` : `meeting:${s.meetingId}`;
+const time = (iso: string) =>
+  new Date(iso).toLocaleTimeString(uiLocale(), {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+const date = (iso: string) =>
+  new Date(iso).toLocaleDateString(uiLocale(), {
+    month: "short",
+    day: "numeric",
+  });
+const pending = (turn?: AskTurn) => !!turn && !turn.answer && !turn.error;
+function numbered(text: string, evidence: Evidence[]) {
+  return text.replace(/\[([\da-f-]{36})\]/gi, (_, id) => {
+    const i = evidence.findIndex((e) => e.segmentId === id);
+    return i < 0 ? "" : `[${i + 1}]`;
+  });
+}
 
 export function MeetingAsk({
   state,
@@ -11,55 +39,254 @@ export function MeetingAsk({
 }: {
   state: State;
   initialScope: string;
-  run: (r: Request) => Promise<any>;
+  run: Bridge["invoke"];
   refs: (e: Evidence[]) => ReactNode;
 }) {
+  const [threads, setThreads] = useState<AskThread[]>([]);
+  const [threadId, setThreadId] = useState("");
+  const [turns, setTurns] = useState<AskTurn[]>([]);
   const [scope, setScope] = useState(initialScope);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [dates, setDates] = useState(false);
+  const [full, setFull] = useState(false);
   const [question, setQuestion] = useState("");
-  const [answer, setAnswer] = useState<Answer | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<AskProgress | null>(null);
   const [error, setError] = useState("");
+  const [drawer, setDrawer] = useState(false);
+  const [deleting, setDeleting] = useState("");
+  const [copied, setCopied] = useState("");
+  const [loading, setLoading] = useState(true);
   const generation = useRef(0);
-  const resetAnswer = () => {
-    generation.current++;
-    setAnswer(null);
-    setError("");
-    setBusy(false);
-  };
+  const sending = useRef<number | null>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const [pickProject, setPickProject] = useState(false);
+  const feed = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const busy = pending(turns.at(-1));
   const projectId = scope.startsWith("project:") ? scope.slice(8) : null;
   const meetingId = scope.startsWith("meeting:") ? scope.slice(8) : null;
-  const scoped = state.meetings.filter((m) =>
-    projectId ? m.projectId === projectId : m.id === meetingId,
-  );
-  const valid =
-    !!scope &&
-    (projectId
-      ? state.projects.some((p) => p.id === projectId)
-      : scoped.length > 0);
+  const meeting = state.meetings.find((m) => m.id === meetingId);
+  const valid = projectId
+    ? state.projects.some((p) => p.id === projectId)
+    : !!meeting;
+  const scoped = state.meetings.filter((m) => {
+    if (projectId ? m.projectId !== projectId : m.id !== meetingId)
+      return false;
+    const d = new Date(m.occurredAt ?? m.created);
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    return (!from || day >= from) && (!to || day <= to);
+  });
+  const scopeName = (s: AskScope) =>
+    s.projectId
+      ? state.projects.find((p) => p.id === s.projectId)?.name
+      : state.meetings.find((m) => m.id === s.meetingId)?.title;
+  const fail = (e: Error) => setError(e.message);
+  function reset() {
+    generation.current++;
+    setThreadId("");
+    setPickProject(false);
+    setTurns([]);
+    setProgress(null);
+    setError("");
+    setQuestion("");
+    setDeleting("");
+    setDrawer(false);
+    setLoading(false);
+    setFull(false);
+    follow.current = true;
+  }
+  async function open(thread: AskThread) {
+    reset();
+    const token = generation.current;
+    setLoading(true);
+    setScope(scopeOf(thread));
+    setFrom(thread.from);
+    setTo(thread.to);
+    setDates(!!(thread.from || thread.to));
+    setThreadId(thread.id);
+    try {
+      const saved: AskTurn[] = await run({
+        op: "ask.open",
+        threadId: thread.id,
+      });
+      if (token === generation.current) setTurns(saved);
+    } catch (e) {
+      if (token === generation.current) fail(e as Error);
+    } finally {
+      if (token === generation.current) setLoading(false);
+    }
+  }
+  const reload = () => run({ op: "ask.list" }).then(setThreads).catch(fail);
+  useEffect(() => {
+    const token = generation.current;
+    void run({ op: "ask.list" })
+      .then((list: AskThread[]) => {
+        if (token !== generation.current) return;
+        setThreads(list);
+        const recent = list.find(
+          (s) => !initialScope || initialScope === scopeOf(s),
+        );
+        if (recent) void open(recent);
+        else setLoading(false);
+      })
+      .catch((e) => {
+        fail(e);
+        setLoading(false);
+      });
+    return () => {
+      generation.current++;
+    };
+  }, []);
+  // Only a request started before this view was opened has no progress callback here.
+  useEffect(() => {
+    if (!busy || !threadId || sending.current === generation.current) return;
+    const token = generation.current;
+    const timer = setTimeout(() => {
+      void run({ op: "ask.open", threadId })
+        .then((saved: AskTurn[]) => {
+          if (token === generation.current) setTurns(saved);
+        })
+        .catch((e) => {
+          if (token === generation.current) fail(e);
+        });
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [turns, threadId]);
+  useEffect(() => {
+    if (follow.current && feed.current)
+      feed.current.scrollTop = feed.current.scrollHeight;
+  }, [turns, progress]);
+  async function send(text: string, all: boolean) {
+    if (!valid || busy || loading || !text.trim()) return;
+    if (from && to && from > to) {
+      setError(t("开始日期不能晚于结束日期。"));
+      return;
+    }
+    const id = threadId || crypto.randomUUID();
+    const token = ++generation.current;
+    sending.current = token;
+    const turn: AskTurn = {
+      id: crypto.randomUUID(),
+      question: text.trim(),
+      full: all,
+      created: new Date().toISOString(),
+      answer: null,
+      error: null,
+    };
+    setThreadId(id);
+    setQuestion("");
+    setError("");
+    setProgress(null);
+    follow.current = true;
+    setTurns([...turns, turn]);
+    const promise = run(
+      {
+        op: "ask",
+        threadId: id,
+        question: turn.question,
+        projectId,
+        meetingId,
+        from,
+        to,
+        full: all,
+      },
+      (value) => {
+        if (token === generation.current) setProgress(value);
+      },
+    );
+    void reload();
+    try {
+      const answer = await promise;
+      if (token === generation.current)
+        setTurns([...turns, { ...turn, answer }]);
+    } catch (e) {
+      if (token === generation.current)
+        setTurns([...turns, { ...turn, error: (e as Error).message }]);
+    } finally {
+      if (token === generation.current) {
+        setProgress(null);
+        input.current?.focus();
+      }
+      void reload();
+    }
+  }
+  async function remove(id: string) {
+    await run({ op: "ask.delete", threadId: id });
+    if (id === threadId) reset();
+    setDeleting("");
+    void reload();
+  }
+  function changeScope() {
+    reset();
+    if (!threadId) {
+      setQuestion(question);
+      setFull(full);
+    }
+  }
+  function choose(next: string) {
+    changeScope();
+    setScope(next);
+    setDates(false);
+    setFrom("");
+    setTo("");
+  }
+  function copy(turn: AskTurn) {
+    const { text, evidence } = turn.answer!;
+    const content = [
+      numbered(text, evidence),
+      ...evidence.map((e, i) => `[${i + 1}] ${e.quote}`),
+    ].join("\n");
+    void navigator.clipboard
+      .writeText(content)
+      .then(() => {
+        setCopied(turn.id);
+        setTimeout(() => setCopied(""), 1800);
+      })
+      .catch(fail);
+  }
   return (
-    <>
-      <PageHeading
-        title={t("有据问答")}
-        description={t("在会议之间寻找答案，也保留每一条依据。")}
-      />
-      <div className="content-container ask-layout">
-        <aside className="ask-scope">
-          <h2>{t("检索范围")}</h2>
-          <div className="scope-fields">
-            <label>
-              {t("会议范围")}
+    <div
+      className="qa-page"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          setDrawer(false);
+          setDeleting("");
+        }
+      }}
+    >
+      <header className="qa-heading">
+        <h1>{t("有据问答")}</h1>
+        <button
+          className="qa-history-toggle"
+          aria-expanded={drawer}
+          onClick={() => setDrawer(!drawer)}
+        >
+          <Icon name="clock" />
+          {t("对话历史")}
+        </button>
+        <button
+          onClick={() => {
+            reset();
+            input.current?.focus();
+          }}
+        >
+          <Icon name="plus" />
+          {t("新建对话")}
+        </button>
+      </header>
+      <div className="qa-layout">
+        <section className="qa-chat">
+          <div className="qa-scope">
+            <div className="qa-source">
+              <Icon name={meetingId ? "note" : "project"} />
               <select
-                aria-label={t("会议范围")}
+                aria-label={pickProject ? t("选择项目") : t("会议范围")}
                 value={valid ? scope : ""}
-                onChange={(e) => {
-                  setScope(e.target.value);
-                  resetAnswer();
-                }}
+                onChange={(e) => choose(e.target.value)}
               >
                 <option value="" disabled>
-                  {t("选择会议或项目")}
+                  {pickProject ? t("选择项目") : t("选择会议或项目")}
                 </option>
                 <optgroup label={t("项目")}>
                   {state.projects.map((p) => (
@@ -69,127 +296,332 @@ export function MeetingAsk({
                     </option>
                   ))}
                 </optgroup>
-                <optgroup label={t("会议")}>
-                  {state.meetings.map((m) => (
-                    <option key={m.id} value={`meeting:${m.id}`}>
-                      {m.title}
-                    </option>
-                  ))}
-                </optgroup>
+                {!pickProject && (
+                  <optgroup label={t("会议")}>
+                    {state.meetings.map((m) => (
+                      <option key={m.id} value={`meeting:${m.id}`}>
+                        {m.title}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
-            </label>
-            <label>
-              {t("开始日期")}
-              <input
-                type="date"
-                value={from}
-                onChange={(e) => {
-                  setFrom(e.target.value);
-                  resetAnswer();
+            </div>
+            <div className="qa-filters">
+              <button
+                aria-pressed={pickProject || (!!projectId && !dates)}
+                disabled={
+                  !projectId &&
+                  !meeting?.projectId &&
+                  state.projects.length === 0
+                }
+                onClick={() => {
+                  const id = projectId || meeting?.projectId;
+                  if (id) {
+                    if (dates || !projectId) choose(`project:${id}`);
+                  } else {
+                    choose("");
+                    setPickProject(!pickProject);
+                  }
                 }}
-              />
-            </label>
-            <label>
-              {t("结束日期")}
-              <input
-                type="date"
-                min={from || undefined}
-                value={to}
-                onChange={(e) => {
-                  setTo(e.target.value);
-                  resetAnswer();
+              >
+                {t("整个项目")}
+              </button>
+              <button
+                aria-pressed={dates}
+                onClick={() => {
+                  changeScope();
+                  setDates(!dates);
+                  setFrom("");
+                  setTo("");
                 }}
-              />
-            </label>
-          </div>
-          <p className="muted">
-            {t("当前范围包含")} {scoped.length}{" "}
-            {t("场会议。日期按会议发生时间筛选；实际检索覆盖范围随回答展示。")}
-          </p>
-          {!state.meetings.length && (
-            <p className="muted">
-              {t("先创建会议并保存转录，即可开始有据问答。")}
-            </p>
-          )}
-        </aside>
-        <section className="ask-main section">
-          <form
-            className="question-card"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!valid || busy) return;
-              if (from && to && from > to) {
-                setError(t("开始日期不能晚于结束日期。"));
-                return;
-              }
-              const request = ++generation.current;
-              setBusy(true);
-              setError("");
-              setAnswer(null);
-              void run({ op: "ask", question, projectId, meetingId, from, to })
-                .then((result) => {
-                  if (request === generation.current) setAnswer(result);
-                })
-                .catch((e) => {
-                  if (request === generation.current) setError(e.message);
-                })
-                .finally(() => {
-                  if (request === generation.current) setBusy(false);
-                });
-            }}
-          >
-            <label htmlFor="meeting-question">
-              <Icon name="ask" />
-              {t("向会议提问")}
-            </label>
-            <textarea
-              id="meeting-question"
-              aria-label={t("你的问题")}
-              required
-              maxLength={4000}
-              rows={4}
-              value={question}
-              onChange={(e) => {
-                setQuestion(e.target.value);
-                resetAnswer();
-              }}
-              placeholder={t("例如：这个项目的技术方案发生过哪些变化？")}
-            />
-            <div className="question-footer">
-              <span className="meta">{t("回答保留时间戳与原文依据")}</span>
-              <button className="primary" disabled={busy || !valid}>
-                {busy ? t("正在检索与核对…") : t("✧ 查询原文并回答")}
+              >
+                <Icon name="clock" />
+                {t("指定日期")}
               </button>
             </div>
-          </form>
-          {error && (
-            <p role="alert" className="warning">
-              {localizeMessage(error ?? "")}
-            </p>
-          )}
-          <div aria-live="polite">
-            {answer ? (
-              <article className="answer">
-                <h2>{t("回答")}</h2>
-                <p>{answer.text}</p>
-                {refs(answer.evidence)}
-                <small>{localizeMessage(answer.coverage ?? "")}</small>
-              </article>
-            ) : (
-              <div className="empty-state">
-                <h2>{busy ? t("正在核对会议依据") : t("不止找到一句话")}</h2>
-                <p>
-                  {busy
-                    ? t("检索和回答使用你配置的服务，请稍候。")
-                    : t(
-                        "连同发言人、时间和上下文一起查看，分清已经做出的决定与仍在讨论的建议。",
-                      )}
-                </p>
+            {valid && (
+              <span className="qa-count">
+                {t("{p0} 场会议", { p0: scoped.length })}
+              </span>
+            )}
+            {dates && (
+              <div className="qa-dates">
+                <label>
+                  {t("开始日期")}
+                  <input
+                    type="date"
+                    value={from}
+                    onChange={(e) => {
+                      changeScope();
+                      setFrom(e.target.value);
+                    }}
+                  />
+                </label>
+                <label>
+                  {t("结束日期")}
+                  <input
+                    type="date"
+                    min={from || undefined}
+                    value={to}
+                    onChange={(e) => {
+                      changeScope();
+                      setTo(e.target.value);
+                    }}
+                  />
+                </label>
               </div>
             )}
           </div>
+          <div
+            className="qa-feed"
+            ref={feed}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              follow.current =
+                el.scrollHeight - el.clientHeight - el.scrollTop < 64;
+            }}
+          >
+            {!loading && !turns.length && (
+              <div className="qa-welcome">
+                <span className="qa-mark">
+                  <Icon name="ask" />
+                </span>
+                <h2>{t("想从会议中了解什么？")}</h2>
+                <p>
+                  {!state.meetings.length
+                    ? t("先创建会议并保存转录，即可开始有据问答。")
+                    : !valid
+                      ? t("选择一场会议或整个项目，回答可追溯到发言原文。")
+                      : t("可以接着追问，也可以点击回答下方的引用回看原文。")}
+                </p>
+                <div className="qa-prompts">
+                  {[
+                    ["clock", t("最近有哪些进展和变化？")],
+                    ["check", t("做出了哪些决定？")],
+                    ["note", t("还有哪些待办，分别由谁负责？")],
+                  ].map(([icon, prompt]) => (
+                    <button
+                      key={prompt}
+                      onClick={() => {
+                        setQuestion(prompt);
+                        input.current?.focus();
+                      }}
+                    >
+                      <Icon name={icon} />
+                      {prompt}
+                      <Icon name="arrow" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {turns.map((turn) => (
+              <div className="qa-turn" key={turn.id}>
+                <div className="qa-question">{turn.question}</div>
+                <article className="answer">
+                  <div className="qa-byline">
+                    <Icon name="ask" />
+                    <strong>{t("有据问答")}</strong>
+                    <time dateTime={turn.created}>{time(turn.created)}</time>
+                    {turn.full && <span>{t("逐段核对")}</span>}
+                    {turn.answer && (
+                      <button onClick={() => copy(turn)}>
+                        {copied === turn.id ? t("已复制") : t("复制")}
+                      </button>
+                    )}
+                  </div>
+                  {turn.answer ? (
+                    <>
+                      <p>{numbered(turn.answer.text, turn.answer.evidence)}</p>
+                      {refs(turn.answer.evidence)}
+                      <small>{localizeMessage(turn.answer.coverage)}</small>
+                    </>
+                  ) : turn.error ? (
+                    <div className="qa-failed">
+                      <span>{localizeMessage(turn.error)}</span>
+                      <button
+                        disabled={busy || !valid}
+                        onClick={() => void send(turn.question, turn.full)}
+                      >
+                        {t("重试")}
+                      </button>
+                    </div>
+                  ) : (
+                    <div role="status" className="qa-progress">
+                      <strong>
+                        {progress?.preview
+                          ? t("正在生成回答，尚未完成核验…")
+                          : progress?.stage === "merge"
+                            ? t("正在汇总各批回答…")
+                            : progress
+                              ? t("正在核对会议依据")
+                              : t("正在检索与核对…")}
+                      </strong>
+                      {progress?.preview && (
+                        <p aria-live="off">{progress.preview}</p>
+                      )}
+                      {progress && (
+                        <small>
+                          {t("已选 {p0} 个片段，本轮已完成 {p1}/{p2} 批", {
+                            p0: progress.segments,
+                            p1: progress.completed,
+                            p2: progress.total,
+                          })}
+                        </small>
+                      )}
+                    </div>
+                  )}
+                </article>
+              </div>
+            ))}
+          </div>
+          <div className="qa-bottom">
+            {error && (
+              <p role="alert" className="warning">
+                {localizeMessage(error)}
+              </p>
+            )}
+            {threadId && !valid && (
+              <p className="warning">
+                {t("此范围已不可用，仍可查看历史回答。")}
+              </p>
+            )}
+            <form
+              className="qa-composer"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void send(question, full);
+              }}
+            >
+              <textarea
+                ref={input}
+                aria-label={t("你的问题")}
+                maxLength={4000}
+                rows={2}
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                placeholder={
+                  turns.length
+                    ? t("继续追问，或提出新的问题…")
+                    : t("例如：这个项目的技术方案发生过哪些变化？")
+                }
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing &&
+                    e.keyCode !== 229
+                  ) {
+                    e.preventDefault();
+                    e.currentTarget.form?.requestSubmit();
+                  }
+                }}
+              />
+              <div className="qa-actions">
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={full}
+                    onChange={(e) => setFull(e.target.checked)}
+                  />
+                  {t("逐段核对全部原文（较慢）")}
+                </label>
+                <span>Shift + Enter {t("换行")}</span>
+                <button
+                  className="primary"
+                  aria-label={t("✧ 查询原文并回答")}
+                  disabled={!valid || busy || loading || !question.trim()}
+                >
+                  {busy ? t("核对中") : t("发送")}
+                  <Icon name="arrow" />
+                </button>
+              </div>
+            </form>
+            <p className="qa-local">
+              <Icon name="shield" />
+              {t(
+                "对话历史保存在本地会议库。追问时，最多附带最近三轮问答的节选。",
+              )}
+            </p>
+          </div>
         </section>
+        {drawer && (
+          <button
+            className="qa-shade"
+            aria-label={t("关闭")}
+            onClick={() => setDrawer(false)}
+          />
+        )}
+        <aside
+          className={`qa-history ${drawer ? "is-open" : ""}`}
+          aria-label={t("对话历史")}
+        >
+          <header>
+            <Icon name="clock" />
+            <h2>{t("对话历史")}</h2>
+            <span>{threads.length}</span>
+            <button
+              className="qa-history-toggle"
+              onClick={() => setDrawer(false)}
+            >
+              {t("关闭")}
+            </button>
+          </header>
+          {!threads.length && (
+            <div className="qa-no-history">
+              <Icon name="workspace" />
+              <strong>{t("还没有对话")}</strong>
+              <p>{t("第一条提问会保存在这里，之后可以随时继续。")}</p>
+            </div>
+          )}
+          <div className="qa-threads">
+            {threads.map((s, i) => (
+              <div key={s.id}>
+                {(!i || date(threads[i - 1].updated) !== date(s.updated)) && (
+                  <div className="qa-day">
+                    {new Date(s.updated).toDateString() ===
+                    new Date().toDateString()
+                      ? t("今天")
+                      : date(s.updated)}
+                  </div>
+                )}
+                <div
+                  className={`qa-entry ${s.id === threadId ? "selected" : ""}`}
+                >
+                  <button
+                    className="qa-open"
+                    aria-current={s.id === threadId ? "true" : undefined}
+                    onClick={() => void open(s)}
+                  >
+                    <strong>{s.title}</strong>
+                    <span>
+                      {scopeName(s) ?? t("范围不可用")} ·{" "}
+                      {t("{p0} 轮", { p0: s.count })}
+                    </span>
+                  </button>
+                  <button
+                    className="qa-remove"
+                    aria-label={t("删除对话")}
+                    onClick={() => setDeleting(s.id)}
+                  >
+                    <Icon name="trash" />
+                  </button>
+                </div>
+                {deleting === s.id && (
+                  <div className="qa-confirm">
+                    <p>{t("删除这段对话及所有问答？")}</p>
+                    <button onClick={() => setDeleting("")}>{t("取消")}</button>
+                    <button onClick={() => void remove(s.id).catch(fail)}>
+                      {t("确认删除")}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </aside>
       </div>
-    </>
+    </div>
   );
 }

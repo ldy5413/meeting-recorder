@@ -345,10 +345,38 @@ export interface State {
   // Identifies this snapshot; state.changed compares it with the current one.
   revision: string;
 }
+export interface AskProgress {
+  stage: "read" | "merge";
+  completed: number;
+  total: number;
+  segments: number;
+  preview?: string;
+}
 export interface Answer {
   text: string;
   evidence: Evidence[];
   coverage: string;
+}
+export const AskScopeSchema = z.object({
+  projectId: Id.nullable(),
+  meetingId: Id.nullable(),
+  from: z.string().max(10),
+  to: z.string().max(10),
+});
+export type AskScope = z.infer<typeof AskScopeSchema>;
+export interface AskThread extends AskScope {
+  id: string;
+  title: string;
+  updated: string;
+  count: number;
+}
+export interface AskTurn {
+  id: string;
+  question: string;
+  full: boolean;
+  created: string;
+  answer: Answer | null;
+  error: string | null;
 }
 export const TitleSuggestionsSchema = z
   .array(
@@ -600,13 +628,14 @@ export const RequestSchema = z.discriminatedUnion("op", [
     asrKey: z.string().max(10000).optional(),
   }),
   z.object({ op: z.literal("settings.test") }),
-  z.object({
+  z.object({ op: z.literal("ask.list") }),
+  z.object({ op: z.literal("ask.open"), threadId: Id }),
+  z.object({ op: z.literal("ask.delete"), threadId: Id }),
+  AskScopeSchema.extend({
     op: z.literal("ask"),
+    threadId: Id.optional(),
+    full: z.boolean().optional(),
     question: z.string().trim().min(1).max(4000),
-    projectId: Id.nullable(),
-    meetingId: Id.nullable(),
-    from: z.string().max(10),
-    to: z.string().max(10),
   }),
   z.object({
     op: z.literal("export"),
@@ -621,7 +650,10 @@ export const RequestSchema = z.discriminatedUnion("op", [
 ]);
 export type Request = z.infer<typeof RequestSchema>;
 export interface Bridge {
-  invoke: (request: Request) => Promise<any>;
+  invoke: (
+    request: Request,
+    onAskProgress?: (progress: AskProgress) => void,
+  ) => Promise<any>;
   onGuardControl?: (
     listener: (id: string, control: GuardControl) => void,
   ) => () => void;
