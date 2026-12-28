@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { closeSync, ftruncateSync, openSync } from "node:fs";
+import { wavHeader, writeAll } from "./audio";
 import { mediaCommand } from "./video";
 
 export async function materializeAmbientAudio(
@@ -7,52 +8,70 @@ export async function materializeAmbientAudio(
   bufferEnd: Date,
   output: string,
 ) {
-  if (!clips.length) throw new Error("没有可物化的全天音频片段");
-  for (const clip of clips)
-    if (!existsSync(clip.path))
-      throw new Error(`全天音频片段不存在：${clip.path}`);
-  const filters: string[] = [];
-  const labels: string[] = [];
-  for (const [index, clip] of clips.entries()) {
-    const clipStart = Date.parse(clip.startedAt);
-    const clipEnd = Date.parse(clip.endedAt);
-    const overlapStart = Math.max(bufferStart.getTime(), clipStart);
-    const overlapEnd = Math.min(bufferEnd.getTime(), clipEnd);
-    if (overlapEnd <= overlapStart) continue;
-    const trim = (overlapStart - clipStart) / 1000;
-    const duration = (overlapEnd - overlapStart) / 1000;
-    const delay = overlapStart - bufferStart.getTime();
-    labels.push(`a${index}`);
-    filters.push(
-      `[${index}:a]aresample=48000,aformat=channel_layouts=mono,` +
-        `atrim=start=${trim.toFixed(3)}:duration=${duration.toFixed(3)},` +
-        `asetpts=PTS-STARTPTS,adelay=${delay}|${delay}[a${index}]`,
-    );
+  const start = bufferStart.getTime(),
+    end = bufferEnd.getTime();
+  const parts = clips
+    .map((clip) => ({
+      path: clip.path,
+      origin: Date.parse(clip.startedAt),
+      from: Math.max(start, Date.parse(clip.startedAt)),
+      to: Math.min(end, Date.parse(clip.endedAt)),
+    }))
+    .filter((p) => p.to > p.from)
+    .sort((a, b) => a.from - b.from);
+  if (!parts.length) throw new Error("没有可物化的全天音频片段");
+  // Pre-size the WAV so gaps, including a missing tail, remain silent. Small
+  // batches bound Windows command length and avoid decoding hours of padding.
+  const bytes = (end - start) * 96;
+  const fd = openSync(output, "wx");
+  try {
+    writeAll(fd, wavHeader(bytes, 48000), 0);
+    ftruncateSync(fd, 44 + bytes);
+    for (let i = 0; i < parts.length;) {
+      const base = parts[i].from;
+      const args = ["-nostdin", "-v", "error", "-xerror"];
+      const filters: string[] = [],
+        labels: string[] = [];
+      while (
+        i < parts.length &&
+        labels.length < 16 &&
+        parts[i].from - base < 480_000
+      ) {
+        const part = parts[i++],
+          index = labels.length;
+        args.push("-i", part.path);
+        filters.push(
+          // Keep correlated stereo channels at unity gain before float mixing.
+          `[${index}:a]aresample=48000:rematrix_maxval=1,aformat=channel_layouts=mono,` +
+            `atrim=start_sample=${(part.from - part.origin) * 48}:end_sample=${(part.to - part.origin) * 48},` +
+            `asetpts=PTS-STARTPTS,adelay=${(part.from - base) * 48}S[a${index}]`,
+        );
+        labels.push(`[a${index}]`);
+      }
+      filters.push(
+        `${labels.join("")}amix=inputs=${labels.length}:duration=longest:normalize=0[out]`,
+      );
+      let offset = 44 + (base - start) * 96;
+      await mediaCommand(
+        "ffmpeg",
+        [
+          ...args,
+          "-filter_complex",
+          filters.join(";"),
+          "-map",
+          "[out]",
+          "-f",
+          "s16le",
+          "pipe:1",
+        ],
+        AbortSignal.timeout(120000),
+        (chunk) => {
+          writeAll(fd, chunk, offset);
+          offset += chunk.length;
+        },
+      );
+    }
+  } finally {
+    closeSync(fd);
   }
-  if (!labels.length) throw new Error("全天音频片段不在候选时间范围内");
-  const total = Math.max(
-    0.1,
-    (bufferEnd.getTime() - bufferStart.getTime()) / 1000,
-  );
-  filters.push(
-    `${labels.map((label) => `[${label}]`).join("")}amix=inputs=${labels.length}:duration=longest:normalize=0,` +
-      `atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS[out]`,
-  );
-  const args = ["-nostdin", "-v", "error"];
-  for (const clip of clips) args.push("-i", clip.path);
-  args.push(
-    "-filter_complex",
-    filters.join(";"),
-    "-map",
-    "[out]",
-    "-ac",
-    "1",
-    "-ar",
-    "48000",
-    "-c:a",
-    "pcm_s16le",
-    "-y",
-    output,
-  );
-  await mediaCommand("ffmpeg", args, AbortSignal.timeout(120000));
 }

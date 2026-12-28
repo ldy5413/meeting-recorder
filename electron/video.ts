@@ -460,7 +460,8 @@ export async function videoAudio(
   meeting: Meeting,
   signal?: AbortSignal,
 ) {
-  if (!meeting.video) return join(audioDir, meeting.audio!);
+  if (!meeting.video || meeting.mediaType === "audio")
+    return join(audioDir, meeting.audio!);
   if (!meeting.video.hasAudio)
     throw new Error("此录像没有音轨，可直接识别画面并生成画面分析");
   const output = join(audioDir, `${meeting.id}-speech.wav`);

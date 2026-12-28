@@ -763,12 +763,13 @@ export class Services {
         m.segments.length ||
         (recordingMinutes
           ? m.capture?.recovered || m.video?.hasAudio === false
-          : !m.video?.hasAudio || this.config().asrMode !== "local")
+          : !m.ambientSource &&
+            (!m.video?.hasAudio || this.config().asrMode !== "local"))
       )
         throw new Error("仅支持对正常保存且尚未转录的有声会议生成纪要");
       if (this.config().asrMode === "local" && !this.localAsr)
         throw new Error("本地转写组件不完整，请重新安装应用");
-      if (recordingMinutes && !this.config().model.trim())
+      if ((recordingMinutes || m.ambientSource) && !this.config().model.trim())
         throw new Error("请配置分析模型");
       if (!this.config().consent)
         throw new Error("请先在设置中确认数据发送说明");
@@ -779,8 +780,8 @@ export class Services {
       (useVisuals ?? (!combined && !!m.video));
     if (
       kind === "visuals" &&
-      (m.mediaType === "audio" ||
-        (!m.video && !/\.(mp4|webm)$/i.test(m.audio ?? "")))
+      !m.video &&
+      (m.mediaType === "audio" || !/\.(mp4|webm)$/i.test(m.audio ?? ""))
     )
       throw new Error("请先导入录像");
     if (
@@ -1145,7 +1146,10 @@ export class Services {
                   "转录服务尚不支持指定发言人数，请更新并重启转录服务",
                 );
             }
-            j.step = m.video ? "在本机提取录像音轨" : "上传音频";
+            j.step =
+              m.video && m.mediaType !== "audio"
+                ? "在本机提取录像音轨"
+                : "上传音频";
             save();
             const audioFile = await videoAudio(this.audioDir, m, ctrl.signal);
             j.step = "上传音频";

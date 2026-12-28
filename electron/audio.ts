@@ -13,7 +13,7 @@ import {
 function mixSample(mic: number, system: number) {
   return Math.max(-32768, Math.min(32767, mic + system));
 }
-function writeAll(fd: number, buffer: Buffer, position: number) {
+export function writeAll(fd: number, buffer: Buffer, position: number) {
   let written = 0;
   while (written < buffer.length) {
     const n = writeSync(

@@ -680,6 +680,35 @@ export const messages = {
   每日总结: "Daily summary",
   生成今天的总结: "Generate today’s summary",
   全天工作台: "All-day workspace",
+  按时段补建会议: "Create meeting from a time range",
+  "拖选时间段，或输入起止时间。仅使用已保存的录音和定时截图，不会中断采集。":
+    "Drag to select a range or enter the start and end times. Only saved audio and periodic screenshots are used. Capture continues.",
+  开始时间: "Start time",
+  结束时间: "End time",
+  "结束时间须晚于开始时间，单次最长约 12 小时 25 分钟。":
+    "Choose an end after the start. The maximum length is about 12 hours 25 minutes.",
+  "已选 {p0} 分 {p1} 秒": "Selected {p0} min {p1} s",
+  可用素材: "Available media",
+  预览素材: "Preview media",
+  "缺失或损坏的文件已跳过：{p0}": "Missing or damaged files skipped: {p0}",
+  "录音缺口将保留为静音（列出 1 秒及以上的间隔）":
+    "Gaps stay silent (intervals of at least one second shown)",
+  所选时段没有可用音频: "No audio available in this time range",
+  "时段素材已变化，请重新预览": "Media has changed. Refresh the preview.",
+  "截图超过 1000 张，请缩短时段或只保存音频":
+    "Over 1,000 screenshots. Choose a shorter range or save audio only.",
+  将截图保存到会议: "Save screenshots with the meeting",
+  创建后: "After creation",
+  仅保存到本机: "Save locally only",
+  在本机重新转录: "Transcribe again on this device",
+  "音频将发送到配置的转录服务。":
+    "Audio will be sent to the configured transcription service.",
+  "转录和会议背景将发送到分析服务。":
+    "The transcript and meeting context will be sent to the analysis service.",
+  发送所选时段的截图用于分析: "Send screenshots from this range for analysis",
+  "正在补建会议…": "Creating meeting…",
+  创建并分析: "Create and analyze",
+  创建并转录: "Create and transcribe",
   活动日历: "Activity calendar",
   事件概览: "Event overview",
   "{p0} 小时": "{p0} h",

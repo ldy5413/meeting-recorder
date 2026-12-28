@@ -178,6 +178,35 @@ test("idle, exclusion, lock and sleep release ambient inputs and respect manual 
         expect(audio.activity).toBeDefined();
         expect(audio.activity?.title).toBeUndefined();
       }
+    await invoke("ambient.resume");
+    await status("recording");
+    const clip = timeline.blocks.find((block) => block.audio)!.audio!;
+    const saved = await page.evaluate(
+      async ({ start, end }) => {
+        const invoke = (window as any).meeting.invoke;
+        const { revision } = await invoke({
+          op: "ambient.range.preview",
+          start,
+          end,
+        });
+        return invoke({
+          op: "ambient.range.create",
+          start,
+          end,
+          revision,
+          title: "Test",
+          projectId: null,
+          includeFrames: false,
+        });
+      },
+      { start: clip.startedAt, end: clip.endedAt },
+    );
+    expect(saved.status).toBe("ready");
+    await status("recording");
+    await tracks(2);
+    expect((await invoke("ambient.summary")).sessionId).toBe(first.sessionId);
+    await invoke("ambient.pause");
+    await tracks(0);
     await event("suspend");
     await status("off");
     await event("resume");

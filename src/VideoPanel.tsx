@@ -71,16 +71,18 @@ export function VideoPanel({
             ? t("识别未完成画面")
             : t("提取并识别关键画面")}
         </button>
-        <button
-          disabled={busy || !meeting.video?.extracted}
-          onClick={() =>
-            void run({ op: "video.frame.add", id: meeting.id, time: current })
-              .then((f) => setChosen(f.id))
-              .catch(() => {})
-          }
-        >
-          {t("＋ 补充当前画面")} {time(current)}
-        </button>
+        {meeting.mediaType !== "audio" && (
+          <button
+            disabled={busy || !meeting.video?.extracted}
+            onClick={() =>
+              void run({ op: "video.frame.add", id: meeting.id, time: current })
+                .then((f) => setChosen(f.id))
+                .catch(() => {})
+            }
+          >
+            {t("＋ 补充当前画面")} {time(current)}
+          </button>
+        )}
         <label className="checkbox">
           <input
             type="checkbox"

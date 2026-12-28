@@ -495,6 +495,22 @@ export class Store {
   ambientClips(sessionId?: string, file?: string) {
     return this.ambientAll<AmbientClip>("ambient_clips", sessionId, file);
   }
+  ambientMediaBetween(start: string, end: string) {
+    const clips = this.db
+      .prepare(
+        `SELECT data FROM ambient_clips WHERE json_extract(data, '$.startedAt') < ? AND json_extract(data, '$.endedAt') > ? ORDER BY json_extract(data, '$.startedAt')`,
+      )
+      .all(end, start)
+      .map((row) => JSON.parse(row.data as string) as AmbientClip);
+    const frames = this.db
+      .prepare(
+        `SELECT data FROM ambient_frames WHERE json_extract(data, '$.capturedAt') >= ? AND json_extract(data, '$.capturedAt') < ? ORDER BY json_extract(data, '$.capturedAt'), id`,
+      )
+      .all(start, end)
+      .map((row) => JSON.parse(row.data as string) as AmbientFrame)
+      .filter((frame) => !frame.excluded);
+    return { clips, frames };
+  }
   ambientClipsOnDate(date: string) {
     return this.ambientOnDate<AmbientClip>("ambient_clips", "startedAt", date);
   }

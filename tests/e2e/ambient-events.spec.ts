@@ -104,6 +104,13 @@ test("event overview opens scoped calendar details, restores focus and generates
     await page.screenshot({ path: test.info().outputPath("summary.png") });
     await cards.nth(1).click();
     await expect(page.locator(".day-card")).toHaveCount(3);
+    await page.getByRole("button", { name: "按时段补建会议" }).click();
+    await expect(page.getByLabel("开始时间")).toHaveValue(/T09:15/);
+    await expect(page.getByLabel("结束时间")).toHaveValue(/T11:15/);
+    await expect(page.getByRole("dialog")).toContainText(
+      "所选时段没有可用音频",
+    );
+    await page.keyboard.press("Escape");
     await page.locator("#day-back").click();
     await page.getByRole("button", { name: "刷新", exact: true }).click();
     await expect(

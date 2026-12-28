@@ -52,7 +52,8 @@ public class MeetingAudio {
 
     // No browser hosts: a generic WebView session cannot establish a call.
     static readonly string[][] Apps = {
-        new[] { "ms-teams", "Teams" }, new[] { "WXWork" }, new[] { "wemeetapp" }
+        new[] { "ms-teams", "Teams" }, new[] { "WXWork" },
+        new[] { "wemeetapp", "VooVMeetingApp" }
     };
     static HashSet<string> previousDevices;
     readonly Stack<object> references = new Stack<object>();

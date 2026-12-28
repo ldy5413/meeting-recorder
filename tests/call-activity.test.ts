@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MeetingCallTracker } from "../electron/call-activity";
+import { windowsCallAudio } from "../electron/windows-call-audio";
 
-function monitor() {
+function monitor(onStarted?: () => void) {
   const events: string[] = [];
   const tracker = new MeetingCallTracker(
     () => events.push("ended"),
     () => events.push("cancel"),
+    onStarted,
   );
   let now = 0;
   return {
@@ -40,17 +42,25 @@ test("one hint per sustained two-way call followed by a stable release", () => {
   }
 });
 
-test("sustained two-way activity reports a call start once", () => {
-  const events: string[] = [];
-  const tracker = new MeetingCallTracker(
-    () => events.push("ended"),
-    () => events.push("cancel"),
-    () => events.push("started"),
+test("the Windows probe recognizes VooV as Tencent Meeting", () => {
+  assert.ok(
+    /\{\s*"wemeetapp",\s*"VooVMeetingApp"\s*\}/i.test(windowsCallAudio),
   );
-  for (let i = 0; i < 8; i++) tracker.sample("7 1 1", i * 5_000);
-  tracker.sample("7 1 1", 40_000);
-  tracker.sample("7 1 1", 45_000);
-  assert.deepEqual(events, ["started"]);
+});
+
+test("sustained two-way activity reports a call start once", () => {
+  for (const client of [1, 2, 4]) {
+    let starts = 0;
+    const m = monitor(() => starts++);
+    const call = `7 ${client} ${client}`;
+    m.send("7 0 0", 8);
+    m.send(call, 6);
+    assert.equal(starts, 0);
+    m.send(call);
+    assert.equal(starts, 1);
+    m.send(call, 3);
+    assert.equal(starts, 1);
+  }
 });
 
 test("brief, one-way, cross-app and overlapping activity cannot arm a call", () => {

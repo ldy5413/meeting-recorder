@@ -14,6 +14,7 @@ import {
 } from "../shared/ambient-calendar";
 import type { MessageKey } from "../shared/messages";
 import { Icon, PageHeading } from "./AppShell";
+import { AmbientRangeDialog } from "./AmbientRangeDialog";
 import { t, useUiLanguage, localizeMessage } from "./i18n";
 
 type Run = (request: Request) => Promise<any>;
@@ -462,6 +463,7 @@ export function AmbientWorkspace({
   }, [date, today, refreshKey, status]);
   const events = data?.events ?? [];
   const [opened, setOpened] = useState<string>();
+  const [range, setRange] = useState<{ from: number; to: number }>();
   const position = useRef<{ id: string; top: number } | null>(null);
   const event = opened
     ? events.find((e) => e.activityIds.includes(opened))
@@ -556,7 +558,30 @@ export function AmbientWorkspace({
           </button>
         )}
         <button onClick={settings}>{t("采集设置")}</button>
+        <button
+          className="primary"
+          disabled={busy || !data?.overview.audioClipCount}
+          onClick={() => {
+            const audio = data!.blocks.filter((b) => b.audio);
+            setRange({
+              from: event?.start ?? Date.parse(audio[0].startedAt),
+              to: event?.end ?? Date.parse(audio.at(-1)!.endedAt!),
+            });
+          }}
+        >
+          {t("按时段补建会议")}
+        </button>
       </PageHeading>
+      {range && (
+        <AmbientRangeDialog
+          {...range}
+          entireEvent={!!opened}
+          state={state}
+          run={run}
+          close={() => setRange(undefined)}
+          openMeeting={openMeeting}
+        />
+      )}
       <div className="ambient-workspace content-container">
         <div className="day-panel">
           <div className="day-row day-bar">

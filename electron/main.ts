@@ -73,6 +73,7 @@ import {
 } from "./screen-recording";
 import { AmbientService } from "./ambient";
 import { describeLegacyFrames } from "./ambient-history";
+import { ambientRange, createRangeMeeting } from "./ambient-range";
 import { generateAmbientDailySummary } from "./ambient-summary";
 import { populateEvents } from "./ambient-event-summary";
 import { saveAmbientMarkdown } from "./ambient-export";
@@ -905,6 +906,12 @@ app.whenReady().then(async () => {
             stopAmbientCalls = undefined;
             value = await ambient.confirmCandidate();
             break;
+          case "ambient.range.preview":
+            value = await ambientRange(store, library(), r);
+            break;
+          case "ambient.range.create":
+            value = await createRangeMeeting(store, library(), r);
+            break;
           case "ambient.transcript.retry":
             value = ambient.retryTranscript(r.id);
             break;
@@ -1145,9 +1152,10 @@ app.whenReady().then(async () => {
           }
           case "job.start":
             if (
+              process.platform !== "win32" &&
               (r.kind === "transcribeLocal" ||
-                r.kind === "transcribeAndAnalyze") &&
-              process.platform !== "win32"
+                (r.kind === "transcribeAndAnalyze" &&
+                  settings().asrMode === "local"))
             )
               throw new Error("本地转写目前仅支持 Windows");
             noActiveMeetingJob(r.id);
@@ -1194,7 +1202,7 @@ app.whenReady().then(async () => {
           case "video.frame.add": {
             noActiveMeetingJob(r.id);
             const m = store.get<Meeting>("meetings", r.id);
-            if (!m.video?.extracted || !m.audio)
+            if (!m.video?.extracted || !m.audio || m.mediaType === "audio")
               throw new Error("请先提取关键画面");
             if (r.time >= m.video.duration || m.video.frames.length >= 1000)
               throw new Error("画面时间或数量超出范围");

@@ -125,13 +125,28 @@ export interface AmbientCandidate {
   bufferEnd: string | null;
 }
 
+// RIFF has a 32-bit size field. Mono 48 kHz PCM16 uses 96 bytes per millisecond.
+export const maxAmbientRangeMs = Math.floor((0xffffffff - 36) / 96);
+
+export interface AmbientRangePreview {
+  clips: Pick<
+    AmbientClip,
+    "id" | "sessionId" | "file" | "startedAt" | "endedAt"
+  >[];
+  frames: AmbientFrame[];
+  missing: number;
+  gaps: [string, string][];
+  revision: string;
+}
+
 export interface AmbientPromotion {
-  candidateId: string;
-  sessionId: string;
+  candidateId?: string;
+  sessionId?: string;
   bufferStart: string;
   bufferEnd: string;
   clips: Array<{
     id: string;
+    sessionId?: string;
     file: string;
     startedAt: string;
     endedAt: string;
@@ -139,6 +154,7 @@ export interface AmbientPromotion {
   }>;
   frames: Array<{
     id: string;
+    sessionId?: string;
     file: string;
     capturedAt: string;
     offsetSeconds: number;

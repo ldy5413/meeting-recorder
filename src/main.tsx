@@ -348,9 +348,9 @@ function App() {
     setMinutesId("");
   }
   const isVideo =
-    !!meeting?.video ||
-    (meeting?.mediaType !== "audio" &&
-      /\.(mp4|webm)$/i.test(meeting?.audio ?? ""));
+    meeting?.mediaType !== "audio" &&
+    (!!meeting?.video || /\.(mp4|webm)$/i.test(meeting?.audio ?? ""));
+  const hasVisuals = isVideo || !!meeting?.video?.frames.length;
   const canTranscribeAndAnalyze = !!(
     meeting?.video?.hasAudio &&
     meeting.audio &&
@@ -421,7 +421,11 @@ function App() {
     }
   };
   const run = async (r: Request) => {
-    if (r.op === "ambient.timeline.get" || r.op === "ambient.summary")
+    if (
+      r.op === "ambient.timeline.get" ||
+      r.op === "ambient.summary" ||
+      r.op === "ambient.range.preview"
+    )
       return api.invoke(r);
     const generation = navigationGeneration.current;
     setError("");
@@ -1003,7 +1007,7 @@ function App() {
                         meeting.video?.hasAudio !== false)
                     }
                     onClick={() => {
-                      setUseVisuals(!!meeting.video);
+                      setUseVisuals(!!meeting.video && !meeting.ambientSource);
                       setModal("analyze");
                     }}
                   >
@@ -1025,7 +1029,7 @@ function App() {
                   >
                     SRT
                   </button>
-                  {isVideo && (
+                  {hasVisuals && (
                     <button onClick={() => setTab("visuals")}>
                       {t("▧ 关键画面")}
                     </button>
@@ -1110,7 +1114,9 @@ function App() {
                   {[
                     ["analysis", t("会议分析")],
                     ["transcript", t("转录与回听")],
-                    ...(isVideo ? [["visuals", t("录像与画面")]] : []),
+                    ...(hasVisuals
+                      ? [["visuals", t(isVideo ? "录像与画面" : "关键画面")]]
+                      : []),
                   ].map(([id, label]) => (
                     <button
                       key={id}
@@ -1210,7 +1216,7 @@ function App() {
                       seek={seek}
                     />
                   )}
-                  {tab === "visuals" && isVideo && (
+                  {tab === "visuals" && hasVisuals && (
                     <VideoPanel
                       citation={
                         frameCitation?.meetingId === meeting.id

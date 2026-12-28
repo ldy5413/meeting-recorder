@@ -47,7 +47,10 @@ export function mediaLocation(
       throw new Error("会议媒体文件名无效");
     add(
       "original",
-      meeting.video || meeting.mediaType === "video" ? "原始录像" : "原始录音",
+      meeting.mediaType === "video" ||
+        (meeting.video && meeting.mediaType !== "audio")
+        ? "原始录像"
+        : "原始录音",
       meeting.audio,
       true,
     );

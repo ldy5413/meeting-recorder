@@ -243,6 +243,7 @@ export function MeetingLibrary({
                 </div>
                 {filtered.slice(0, limit).map((m) => {
                   const status = meetingStatus(m, state.jobs);
+                  const video = m.video && m.mediaType !== "audio";
                   return (
                     <button
                       className="meeting-row"
@@ -251,10 +252,10 @@ export function MeetingLibrary({
                     >
                       <span className="meeting-name">
                         <span
-                          className={`file-icon ${m.video ? "video" : m.audio ? "audio" : ""}`}
+                          className={`file-icon ${video ? "video" : m.audio ? "audio" : ""}`}
                         >
                           <Icon
-                            name={m.video ? "video" : m.audio ? "wave" : "note"}
+                            name={video ? "video" : m.audio ? "wave" : "note"}
                           />
                         </span>
                         <span>

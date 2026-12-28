@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   AmbientSettingsSchema,
+  maxAmbientRangeMs,
   type AmbientCandidate,
   type AmbientPromotion,
   type AmbientState,
@@ -359,6 +360,14 @@ export const TitleSuggestionsSchema = z
       .regex(/^[^\r\n]+$/),
   )
   .length(3);
+const rangeBounds = {
+  start: z.string().datetime({ precision: 3 }),
+  end: z.string().datetime({ precision: 3 }),
+};
+const validRange = ({ start, end }: { start: string; end: string }) => {
+  const duration = Date.parse(end) - Date.parse(start);
+  return duration > 0 && duration <= maxAmbientRangeMs;
+};
 export const RequestSchema = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("asr.models.download"),
@@ -465,6 +474,19 @@ export const RequestSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("ambient.summary") }),
   z.object({ op: z.literal("ambient.candidate.ignore") }),
   z.object({ op: z.literal("ambient.candidate.confirm") }),
+  z
+    .object({ op: z.literal("ambient.range.preview"), ...rangeBounds })
+    .refine(validRange),
+  z
+    .object({
+      op: z.literal("ambient.range.create"),
+      ...rangeBounds,
+      title: z.string().trim().min(1).max(300),
+      projectId: Id.nullable(),
+      includeFrames: z.boolean(),
+      revision: z.string().length(64),
+    })
+    .refine(validRange),
   z.object({ op: z.literal("ambient.transcript.retry"), id: Id }),
   z.object({
     op: z.literal("ambient.dailySummary.generate"),
