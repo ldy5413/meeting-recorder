@@ -91,6 +91,16 @@ windows_release:
     - npm ci
     # Electron 44 does not install its runtime as an npm lifecycle hook.
     - node node_modules/electron/install.js
+    # Run audio integration tests with the same pinned, verified FFmpeg as the installer.
+    - |
+      py -3.12 -X utf8 scripts/build-local-asr.py --cache-ffmpeg
+      if ($LASTEXITCODE -ne 0) { throw 'Could not verify the FFmpeg cache.' }
+      $env:FFMPEG = Join-Path $env:CI_PROJECT_DIR '.local/test-media/ffmpeg.exe'
+      $env:FFPROBE = Join-Path $env:CI_PROJECT_DIR '.local/test-media/ffprobe.exe'
+      py -3.12 -c "import os, pathlib, zipfile; z=zipfile.ZipFile('.local/local-asr-build/ffmpeg-8.1.2-essentials_build.zip'); [(pathlib.Path(os.environ[k]).parent.mkdir(parents=True, exist_ok=True), pathlib.Path(os.environ[k]).write_bytes(z.read(next(n for n in z.namelist() if n.endswith('/bin/' + name))))) for k,name in [('FFMPEG','ffmpeg.exe'),('FFPROBE','ffprobe.exe')]]"
+      if ($LASTEXITCODE -ne 0) { throw 'Could not extract the verified FFmpeg tools.' }
+      & $env:FFMPEG -version
+      if ($LASTEXITCODE -ne 0) { throw 'The verified FFmpeg could not be started.' }
     - npm test
     - npm run dist:win -- --publish never
     - |
