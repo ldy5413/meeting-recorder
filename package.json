@@ -1,6 +1,6 @@
 {
   "name": "meeting-recorder",
-  "version": "0.3.9",
+  "version": "0.3.10",
   "private": true,
   "type": "module",
   "description": "Local-first meeting recorder and evidence-linked analysis",
@@ -40,6 +40,7 @@
     "prettier": "^3.9.6",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
+    "undici": "7.29.1",
     "vite": "^8.2.2"
   },
   "build": {

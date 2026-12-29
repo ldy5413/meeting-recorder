@@ -1,3 +1,4 @@
+import { Agent } from "undici";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { SegmentSchema, type Segment } from "../shared/types";
@@ -6,7 +7,8 @@ import { SegmentSchema, type Segment } from "../shared/types";
  * OpenAI 兼容转录协议声明。
  *
  * 请求：POST {asrUrl}/v1/audio/transcriptions（multipart/form-data）
- * - file:             录音文件（应用导出 16kHz 单声道 wav 或原始媒体）
+ * - file:             16 kHz 单声道 16-bit FLAC（.flac，audio/flac）。
+ *                     从原始媒体在本机转码并缓存；上传大小和时长上限由服务端决定。
  * - model:            服务端模型名，来自设置"转录模型名称"（必填）
  * - language:         "zh" | "en"，会议转写语言
  * - response_format:  固定 "diarized_json"，要求服务端返回说话人回合分段；
@@ -17,15 +19,16 @@ import { SegmentSchema, type Segment } from "../shared/types";
  *
  * 响应：diarized_json，HTTP 200 时 segments 必须存在；忙时服务返回
  * 429 {"error":{"code":"busy_retry_later"}}，客户端按 busy 退避重试；
- * 5xx 按 serverError 延迟重试一次后仍失败则任务失败并保留服务端错误码。
+ * 5xx 延迟重试一次后仍失败则任务失败并保留服务端错误码；413 等其余
+ * 状态码不重试，直接报错。
  *
  * 客户端映射（mapDiarizedSegments）：
  * - id:        应用重新生成 uuid（服务端 id 仅用于诊断）
  * - speaker:   SPEAKER_NN → speaker-(NN+1)；UNKNOWN/缺失 → unknown，
  *              并置 needsReview；其他标签原样保留（截断到 100 字符）
- * - 分段:      end < start 或纯空白文本的分段丢弃；text 去首尾空白
- * - 时间戳:    整场单请求时为全局一致时间轴；客户端分窗请求时为窗内
- *              相对时间，必须由调用方加回窗口偏移后再入库
+ * - 分段:      end < start 或纯空白文本的分段丢弃；text 去首尾空白；
+ *              服务对短应答可能返回 end == start 的零时长段，原样保留
+ * - 时间戳:    整场单请求，服务返回全局时间轴，直接入库
  */
 
 export const DiarizedSegmentSchema = z.object({
@@ -46,8 +49,11 @@ export const DiarizedTranscriptionSchema = z.object({
 });
 export type DiarizedTranscription = z.infer<typeof DiarizedTranscriptionSchema>;
 
-/** 同步整场请求超时；按实测约 2.6 秒/分钟音频，30 分钟覆盖约 8 小时录音（含上传）。 */
 export const OPENAI_ASR_TIMEOUT_MS = 1_800_000;
+// Long synchronous transcriptions can exceed fetch's separate 5-minute headers timeout.
+export const asrDispatcher = new Agent({
+  headersTimeout: OPENAI_ASR_TIMEOUT_MS,
+});
 
 /** 重试延迟（毫秒）；测试可改短。busy 用尽后任务失败，serverError 只重试一次。 */
 export const openAiRetry = {

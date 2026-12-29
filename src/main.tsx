@@ -2628,7 +2628,9 @@ function SettingsPanel({
                   ...state.settings,
                   asrMode,
                   asrProtocol,
-                  asrModel: (f.get("asrModel") as string)?.trim() ?? "",
+                  asrModel:
+                    (f.get("asrModel") as string | null)?.trim() ??
+                    state.settings.asrModel,
                   asrUrl: (f.get("asrUrl") as string) || state.settings.asrUrl,
                   baseUrl: f.get("baseUrl") as string,
                   model: f.get("model") as string,
@@ -2790,7 +2792,7 @@ function SettingsPanel({
                     <small>
                       {asrProtocol === "openai"
                         ? t(
-                            "向服务根地址的 /v1/audio/transcriptions 同步提交整场录音，按说话人回合返回分段；不支持说话人修复。",
+                            "整场录音在本机转换为 16 kHz 单声道 FLAC 后上传至 /v1/audio/transcriptions。服务须支持 FLAC 和 diarized_json；不支持单独修复说话人。",
                           )
                         : t(
                             "转录需要单独运行转录服务。本机地址仅在该服务已启动时可用；安装桌面应用不会自动启动服务。",

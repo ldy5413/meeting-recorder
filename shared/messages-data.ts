@@ -317,6 +317,8 @@ export const messages = {
   "请检查转录服务 URL，需指向支持 /v1/audio/transcriptions 的 OpenAI 兼容服务":
     "Check the transcription URL; it must point to an OpenAI-compatible service supporting /v1/audio/transcriptions",
   转录服务忙: "Transcription service is busy",
+  "录音超过转录服务的上传大小上限，请调高服务端限制或改用内置本地转写":
+    "The recording exceeds the transcription service's upload size limit. Raise the service limit or use built-in local transcription",
   "转录服务未返回分段；纯文本格式不符合本应用要求，请确认服务支持 response_format=diarized_json":
     "The transcription service returned no segments; plain-text output is not supported. Confirm the service supports response_format=diarized_json",
   "请在设置中填写转录模型名称（OpenAI 兼容协议）":
@@ -1093,8 +1095,8 @@ export const messages = {
   远程协议: "Remote protocol",
   "OpenAI 兼容": "OpenAI-compatible",
   "任务协议（旧版）": "Legacy job protocol",
-  "向服务根地址的 /v1/audio/transcriptions 同步提交整场录音，按说话人回合返回分段；不支持说话人修复。":
-    "Sends the whole recording synchronously to /v1/audio/transcriptions on the service root and receives speaker-turn segments; speaker-only repair is not supported.",
+  "整场录音在本机转换为 16 kHz 单声道 FLAC 后上传至 /v1/audio/transcriptions。服务须支持 FLAC 和 diarized_json；不支持单独修复说话人。":
+    "The whole recording is converted locally to 16 kHz mono FLAC and uploaded to /v1/audio/transcriptions. The service must support FLAC and diarized_json. Speaker-only repair is unavailable.",
   "填服务根地址，如 http://host:8105。公网地址要求 HTTPS；本机与私网 IP 允许 HTTP。":
     "Enter the service root, e.g. http://host:8105. Public hosts require HTTPS; localhost and private IPv4 allow HTTP.",
   转录模型名称: "Transcription model name",

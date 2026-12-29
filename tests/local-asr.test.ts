@@ -99,6 +99,26 @@ test("post-recording transcription requires a saved recording and stays local wi
   }
 });
 
+test("a saved OpenAI protocol does not block local speaker repair", async () => {
+  const f = fixture(
+    {
+      async run(request) {
+        assert.equal(request.task, "speakers");
+        return { segments: request.segments };
+      },
+    },
+    { ...config, asrProtocol: "openai" },
+  );
+  try {
+    f.m.segments = [segment()];
+    f.store.put("meetings", f.m);
+    const job = f.services.start(f.m.id, "speakers");
+    assert.equal((await settled(f.services, job.id)).status, "complete");
+  } finally {
+    f.close();
+  }
+});
+
 test("local routing needs no external consent/key and freezes language/context across retries", async () => {
   const seen: LocalAsrRequest[] = [];
   const f = fixture({

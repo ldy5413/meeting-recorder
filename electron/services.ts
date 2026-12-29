@@ -18,6 +18,7 @@ import {
   extractFrameBatches,
   frameImage,
   probeVideo,
+  speechAudio,
   videoAudio,
 } from "./video";
 import {
@@ -59,6 +60,7 @@ import {
 } from "../shared/types";
 import { Store, checkEvidence, validateClaims } from "./store";
 import {
+  asrDispatcher,
   DiarizedTranscriptionSchema,
   OPENAI_ASR_TIMEOUT_MS,
   mapDiarizedSegments,
@@ -846,7 +848,8 @@ export class Services {
       throw new Error("请先完成转录");
     if (
       kind === "speakers" &&
-      (this.config().asrProtocol ?? "jobs") === "openai"
+      this.config().asrMode !== "local" &&
+      this.config().asrProtocol === "openai"
     )
       throw new Error(
         "OpenAI 兼容协议不支持单独的说话人修复；请改用内置本地转写或任务协议服务",
@@ -1029,7 +1032,10 @@ export class Services {
       throw new Error("请在设置中填写转录模型名称（OpenAI 兼容协议）");
     j.remoteUrl ??= this.config().asrUrl;
     const keywords = j.snapshot?.keywords ?? [];
-    const audioFile = await videoAudio(this.audioDir, m, signal);
+    j.step = "在本机准备音频";
+    save();
+    const audioFile = await speechAudio(this.audioDir, m, "flac", signal);
+    signal.throwIfAborted();
     j.step = "转录中（OpenAI 兼容服务）";
     save();
     const form = new FormData();
@@ -1041,10 +1047,16 @@ export class Services {
       form.append("prompt", keywords.join(" ").slice(0, 2000));
     form.append(
       "file",
-      await openAsBlob(audioFile),
-      m.video ? `${m.id}.wav` : m.audio!,
+      await openAsBlob(audioFile, { type: "audio/flac" }),
+      `${m.id}.flac`,
     );
     const url = endpoint(j.remoteUrl, "v1/audio/transcriptions");
+    const request = {
+      method: "POST",
+      headers: this.asrHeaders(),
+      body: form,
+      dispatcher: asrDispatcher,
+    };
     let attempt = 0;
     for (;;) {
       let res: Response;
@@ -1053,9 +1065,7 @@ export class Services {
         res = await withConnectionRecovery(
           () =>
             fetch(url, {
-              method: "POST",
-              headers: this.asrHeaders(),
-              body: form,
+              ...request,
               signal: AbortSignal.any([
                 signal,
                 AbortSignal.timeout(OPENAI_ASR_TIMEOUT_MS),
@@ -1106,7 +1116,9 @@ export class Services {
               ? "请检查转录服务 URL，需指向支持 /v1/audio/transcriptions 的 OpenAI 兼容服务"
               : res.status === 429
                 ? "转录服务忙"
-                : "请检查转录服务状态后重试";
+                : res.status === 413
+                  ? "录音超过转录服务的上传大小上限，请调高服务端限制或改用内置本地转写"
+                  : "请检查转录服务状态后重试";
         throw new ServiceFailure(
           `转录服务 HTTP ${res.status}：${hint}${code ? `（${code}）` : ""}`,
           res,

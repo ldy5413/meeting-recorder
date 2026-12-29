@@ -39,12 +39,14 @@ python -m uvicorn service.app:app --host 127.0.0.1 --port 8765
 
 音频默认最大 4 GiB，可通过 `MEETING_MAX_UPLOAD_BYTES` 调整。`FFMPEG`、`FFPROBE` 可指定可执行文件路径。FFmpeg 以参数数组运行，不拼接 shell 命令。
 
-## OpenAI 兼容协议（0.3.8 起可选）
+## OpenAI 兼容协议（0.3.9 起可选）
 
 设置中"远程协议"选 **OpenAI 兼容** 后，远程转录改为同步单请求，不再轮询任务。请求/响应格式与映射规则声明在 `electron/asr-openai.ts`，此处只列契约要点：
 
 - 请求：`POST {转录服务 URL}/v1/audio/transcriptions`，multipart 字段 `file`、`model`（设置中的转录模型名称，必填）、`language`、`response_format=diarized_json`、`prompt`（会议关键词，空格连接；与内置模型评估口径一致，不传会议背景）。鉴权沿用转录服务访问令牌的 `Bearer` 头。
-- 响应：`segments[]{speaker, start, end, text, id}`，说话人为 `SPEAKER_NN` 匿名标签。`SPEAKER_NN → speaker-(NN+1)`，`UNKNOWN → unknown` 并置 `needsReview`；`end < start` 或空白分段丢弃；分段 id 由应用重新生成。
+- 从 0.3.10 起，客户端用 FFmpeg 从原始音频或录像的第一条音轨生成 **16 kHz、单声道、16 位 FLAC**，缓存为 `{会议 id}-speech.flac`，原文件保持不变。`file` 的文件名为 `{会议 id}.flac`，类型为 `audio/flac`。FLAC 对重采样后的音频做无损压缩，不上传视频画面。服务须能解码 FLAC 并返回 `diarized_json`。
+- 文件大小和录音时长上限由服务端决定。参考部署的 `/health` 声明 `max_upload_bytes=2147483648`（2 GiB）、`max_duration_seconds=21600`（6 小时），不是所有兼容服务的默认值，也不代表已完成 6 小时实测。HTTP 413 不自动重试，可检查服务和反向代理的上传限制，或改用本地转写。
+- 响应：`segments[]{speaker, start, end, text, id}`，说话人为 `SPEAKER_NN` 匿名标签。`SPEAKER_NN → speaker-(NN+1)`，`UNKNOWN → unknown` 并置 `needsReview`；`end < start` 或空白分段丢弃；服务对"嗯""对"等短应答可能返回 `end == start` 的零时长段，原样保留；分段 id 由应用重新生成。
 - 超时与重试：整场同步请求超时 30 分钟；服务忙（429）按 15/30/60 秒退避重试三次，5xx 重试一次，失败时保留服务端错误码。旧任务协议的断点续传和进度上报在此协议下不存在，连接中断只能整场重试。
 - 说话人修复（speakers 任务）在此协议下直接拒绝：OpenAI 接口只能整场重转（文字会变化），违反"修复不改原文"约束。
 - 旧设置与进行中的任务不受影响：未显式选择协议的既有任务按任务协议完成；新任务按设置中的协议执行。

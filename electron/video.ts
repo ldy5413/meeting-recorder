@@ -462,9 +462,18 @@ export async function videoAudio(
 ) {
   if (!meeting.video || meeting.mediaType === "audio")
     return join(audioDir, meeting.audio!);
-  if (!meeting.video.hasAudio)
+  return speechAudio(audioDir, meeting, "wav", signal);
+}
+
+export async function speechAudio(
+  audioDir: string,
+  meeting: Meeting,
+  format: "wav" | "flac",
+  signal?: AbortSignal,
+) {
+  if (meeting.video && meeting.mediaType !== "audio" && !meeting.video.hasAudio)
     throw new Error("此录像没有音轨，可直接识别画面并生成画面分析");
-  const output = join(audioDir, `${meeting.id}-speech.wav`);
+  const output = join(audioDir, `${meeting.id}-speech.${format}`);
   if (existsSync(output) && (await stat(output)).size > 44) return output;
   const temporary = `${output}.tmp`;
   await mediaCommand(
@@ -485,10 +494,14 @@ export async function videoAudio(
       "1",
       "-ar",
       "16000",
+      "-map_metadata",
+      "-1",
+      "-sample_fmt",
+      "s16",
       "-c:a",
-      "pcm_s16le",
+      format === "flac" ? "flac" : "pcm_s16le",
       "-f",
-      "wav",
+      format,
       temporary,
     ],
     signal,
