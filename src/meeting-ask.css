@@ -207,10 +207,12 @@
 .qa-turn {
   width: 100%;
   max-width: 850px;
-  margin: 0 auto 26px;
+  margin: 0 auto;
 }
-.qa-turn:last-child {
-  margin-bottom: 0;
+.qa-turn + .qa-turn {
+  margin-top: 22px;
+  padding-top: 22px;
+  border-top: 1px solid var(--border);
 }
 .qa-question {
   width: fit-content;
@@ -218,9 +220,9 @@
   margin-left: auto;
   border-radius: 16px 16px 4px 16px;
   background: var(--accent-soft);
-  padding: 11px 17px;
-  font-size: 14px;
-  line-height: 1.75;
+  padding: 10px 16px;
+  font-size: 15px;
+  line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -232,28 +234,134 @@
 }
 .qa-byline {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   min-height: 32px;
+  flex-wrap: wrap;
 }
 .qa-byline strong {
   color: var(--fg);
-  font-size: 13px;
+  font-size: 14px;
 }
-.qa-byline .icon,
-.qa-progress strong {
+.qa-byline > .icon {
+  width: 29px;
+  height: 29px;
+  padding: 6px;
+  border-radius: 10px;
   color: var(--accent);
+  background: var(--accent-soft);
+}
+.qa-byline span {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--fg-soft);
 }
 .qa-byline button {
   margin-left: auto;
+  gap: 5px;
 }
 .qa-byline button:hover,
 .qa-history button:hover {
   background: var(--fg-soft);
   color: var(--accent);
 }
-.qa-turn .answer p {
-  margin: 7px 0 12px;
-  line-height: 1.85;
+.qa-body {
+  margin-top: 10px;
+  font-size: 15px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.qa-turn .qa-body :where(p, ol, ul, pre, blockquote, hr, .qa-table) {
+  margin: 0;
+}
+.qa-body p {
+  font: inherit;
+  white-space: normal;
+}
+.qa-turn .qa-body > * + * {
+  margin-top: 12px;
+}
+.qa-body :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.1em 0 0;
+  font-size: 1.06em;
+  line-height: 1.5;
+  letter-spacing: normal;
+  font-weight: 650;
+}
+.qa-body :is(h1, h2) {
+  font-size: 1.2em;
+}
+.qa-body > :first-child {
+  margin-top: 0;
+}
+.qa-body :is(ul, ol) {
+  padding-left: 1.5em;
+}
+.qa-body li + li {
+  margin-top: 4px;
+}
+.qa-body li::marker {
+  color: var(--accent);
+  font-weight: 600;
+}
+.qa-body blockquote {
+  padding: 6px 14px;
+  border-left: 3px solid var(--accent-border);
+  color: var(--muted);
+}
+.qa-body code {
+  font: 0.9em/1.65 var(--font-mono);
+}
+.qa-body :not(pre) > code,
+.qa-body pre {
+  background: var(--fg-soft);
+  border-radius: 5px;
+  padding: 2px 5px;
+}
+.qa-body pre {
+  padding: 12px 16px;
+  white-space: pre;
+  font-size: inherit;
+}
+.qa-table {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.qa-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 14px;
+}
+.qa-table :is(th, td) {
+  min-width: 7em;
+  padding: 8px 12px;
+  vertical-align: top;
+}
+.qa-table th {
+  background: var(--fg-soft);
+}
+.qa-table td {
+  border-top: 1px solid var(--border);
+}
+.qa-body .qa-citation {
+  display: inline-block;
+  min-width: 24px;
+  min-height: 22px;
+  margin-inline: 2px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: 1px;
+}
+.qa-citation:hover {
+  background: var(--primary);
+  color: white;
 }
 .qa-turn .answer small {
   margin: 8px 0 0;
@@ -264,7 +372,10 @@
   margin-top: 6px;
   overflow-wrap: anywhere;
 }
-.qa-progress strong:before {
+.qa-progress > strong {
+  color: var(--accent);
+}
+.qa-progress > strong:before {
   content: "";
   display: inline-block;
   width: 10px;
@@ -281,7 +392,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .qa-progress strong:before {
+  .qa-progress > strong:before {
     animation: none;
   }
 }
@@ -433,12 +544,35 @@
   height: 26px;
   margin: auto;
 }
+.qa-turn .evidence {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr));
+  margin-top: 14px;
+}
 .qa-turn .evidence button {
-  min-height: 32px;
-  border-radius: 8px;
+  min-height: 36px;
+  border-radius: 9px;
+  padding: 7px 10px;
+  font-size: 12px;
+  background: var(--fg-soft);
+}
+.qa-turn .evidence strong {
+  white-space: nowrap;
+}
+.qa-turn .evidence span {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qa-turn .evidence .icon {
+  margin-left: auto;
+  width: 14px;
 }
 .qa-turn .evidence button:hover {
-  background: var(--fg-soft);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
 }
 .qa-dates label {
   overflow: hidden;

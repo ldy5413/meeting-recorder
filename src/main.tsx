@@ -800,7 +800,7 @@ function App() {
                     : ""
               }
               run={api.invoke}
-              refs={refs}
+              jump={jump}
             />
           )}
           {page === "settings" && (

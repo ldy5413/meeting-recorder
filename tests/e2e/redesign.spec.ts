@@ -417,7 +417,9 @@ test("independent ask uses desktop scope and dates, clears previous answers and 
           `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason }] })}\n\n`,
         );
       const evidence = [{ segmentId: segment.id, quote: segment.text }];
-      chunk(`{"evidence":${JSON.stringify(evidence)},"text":"合成服务回答：`);
+      chunk(
+        `{"evidence":${JSON.stringify(evidence)},"text":"**合成服务回答：**[${segment.id}]`,
+      );
       await release;
       chunk('负责人尚未明确。"}', "stop");
       res.end("data: [DONE]\n\n");
@@ -432,8 +434,20 @@ test("independent ask uses desktop scope and dates, clears previous answers and 
             message: {
               content: JSON.stringify({
                 text: input.question.includes("截止时间")
-                  ? `会议中提到了核对任务，但还没有明确截止日期。[${segment.id}]`
-                  : `负责人尚未明确。[${segment.id}]`,
+                  ? [
+                      "## 截止时间与后续安排",
+                      `会议中提到了核对任务，但**还没有明确截止日期**。[${segment.id}]`,
+                      "",
+                      "| 事项 | 当前状态 | 下一步 |",
+                      "| --- | --- | --- |",
+                      "| 核对任务 | 待确认 | 补充负责人和期限 |",
+                      "",
+                      "- **待办：**下次会议确认具体时间。",
+                      "- 将结果记入 `行动清单`。",
+                    ].join("\n")
+                  : input.question.includes("什么时候完成")
+                    ? `> 普通编号 [1]，来源[${segment.id}][${segment.id}]\n\n![图片](https://example.invalid) [链接](https://example.invalid) <img src=x>\n\n\`\`\`\n**待办：**${"long".repeat(60)}[${segment.id}]\n\`\`\``
+                    : `负责人尚未明确。[${segment.id}]`,
                 evidence: [{ segmentId: segment.id, quote: segment.text }],
               }),
             },
@@ -480,12 +494,28 @@ test("independent ask uses desktop scope and dates, clears previous answers and 
     await page.getByLabel("你的问题").fill("负责人");
     await page.getByRole("button", { name: "✧ 查询原文并回答" }).click();
     await expect(page.locator(".answer")).toContainText("已选 2 个片段");
-    await expect(page.locator(".answer")).toContainText("合成服务回答：");
-    await expect(page.locator(".answer")).toContainText("尚未完成核验");
-    finish();
-    await expect(page.locator(".answer")).toContainText(
-      "合成服务回答：负责人尚未明确。",
+    await expect(page.locator(".qa-progress .qa-body strong")).toHaveText(
+      "合成服务回答：",
     );
+    await expect(page.locator(".qa-progress .qa-body")).toHaveText(
+      "合成服务回答：",
+    );
+    await expect(page.locator(".answer")).toContainText("尚未完成核验");
+    // Simulate reading the top of a scrollable preview while the answer finishes.
+    const feed = page.locator(".qa-feed");
+    await feed.evaluate(async (el) => {
+      el.style.maxHeight = "110px";
+      el.scrollTop = el.scrollHeight;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      el.scrollTop = 0;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    finish();
+    await expect(page.locator(".qa-body")).toHaveText(
+      "合成服务回答：[1]负责人尚未明确。",
+    );
+    expect(await feed.evaluate((el) => el.scrollTop)).toBe(0);
+    await feed.evaluate((el) => el.style.removeProperty("max-height"));
     expect(
       requests
         .flatMap((r) => r.segments)
@@ -503,9 +533,22 @@ test("independent ask uses desktop scope and dates, clears previous answers and 
     await ask("那什么时候完成？");
     expect(requests).toHaveLength(3);
     expect(requests.at(-1).history).toEqual([
-      { question: "负责人", answer: "合成服务回答：负责人尚未明确。" },
+      { question: "负责人", answer: "**合成服务回答：**负责人尚未明确。" },
     ]);
     await expect(page.locator(".answer")).toHaveCount(2);
+    const reply = page.locator(".qa-body").last();
+    await expect(reply.locator("blockquote button")).toHaveCount(2);
+    await expect(reply.locator("a, img")).toHaveCount(0);
+    await expect(reply).toContainText("<img src=x>");
+    await expect(reply.locator("pre code")).toHaveText(
+      `**待办：**${"long".repeat(60)}[1]`,
+    );
+    const feedFits = () =>
+      page
+        .locator(".qa-feed")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth);
+    expect(await feedFits()).toBe(true);
+    await noOverflow(page);
     await page.getByRole("button", { name: "指定日期" }).click();
     await page.getByLabel("开始日期").fill("2099-01-01");
     await expect(page.locator(".answer")).toHaveCount(0);
@@ -543,10 +586,22 @@ test("independent ask uses desktop scope and dates, clears previous answers and 
     await expect(page.locator(".answer").last()).toContainText(
       "明确截止日期。[1]",
     );
+    await expect(reply.locator("h2")).toHaveText("截止时间与后续安排");
+    await expect(reply.locator("table tbody tr")).toHaveCount(1);
+    await expect(reply.locator("li")).toHaveCount(2);
+    await expect(reply.locator("li strong")).toHaveText("待办：");
+    await expect(reply.locator("button")).toHaveAttribute(
+      "title",
+      f.other.segments[0].text,
+    );
+    await expect(page.locator(".answer .evidence button").last()).toContainText(
+      f.other.segments[0].text,
+    );
     await page.screenshot({ path: "test-results/redesign-ask.png" });
     for (const width of [1050, 800, 640]) {
       await page.setViewportSize({ width, height: 760 });
       await noOverflow(page);
+      expect(await feedFits()).toBe(true);
       await expect(page.getByLabel("你的问题")).toBeInViewport({ ratio: 1 });
       await expect(
         page.getByRole("button", { name: "✧ 查询原文并回答" }),
@@ -572,6 +627,31 @@ test("independent ask uses desktop scope and dates, clears previous answers and 
     await expect(
       page.getByRole("heading", { name: f.other.title, exact: true }),
     ).toBeVisible();
+    await expect(page.locator(".historical-citation")).toContainText(
+      f.other.segments[0].text,
+    );
+    await page.setViewportSize({ width: 1440, height: 660 });
+    await page.evaluate(() =>
+      localStorage.setItem("meeting-recorder:theme", "night"),
+    );
+    await page.reload();
+    await sidebar(page)
+      .getByRole("button", { name: "有据问答", exact: true })
+      .click();
+    await page.locator(".qa-open").first().click();
+    await expect(reply.locator("h2")).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: "test-results/ask-night.png" });
+    // Capture the copy payload without changing the desktop clipboard.
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async (value) => {
+        document.body.dataset.copied = value;
+      };
+    });
+    await page.locator(".qa-byline button").last().click();
+    const copied = await page.locator("body").getAttribute("data-copied");
+    expect(copied).toContain("**还没有明确截止日期**。[1]");
+    expect(copied).toContain(`[1] ${f.other.segments[0].text}`);
+    await reply.getByRole("button", { name: "原文 1" }).click();
     await expect(page.locator(".historical-citation")).toContainText(
       f.other.segments[0].text,
     );

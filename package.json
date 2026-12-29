@@ -1,6 +1,6 @@
 {
   "name": "meeting-recorder",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "private": true,
   "type": "module",
   "description": "Local-first meeting recorder and evidence-linked analysis",
@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "auditok-webrtcvad": "0.1.0",
+    "markdown-to-jsx": "^9.12.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "tar": "^7.5.7",

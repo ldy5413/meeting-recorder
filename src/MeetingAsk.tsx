@@ -1,5 +1,14 @@
 import { localizeMessage, t, uiLocale } from "./i18n";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { compiler, RuleType } from "markdown-to-jsx";
 import type {
   AskProgress,
   AskThread,
@@ -24,23 +33,109 @@ const date = (iso: string) =>
     day: "numeric",
   });
 const pending = (turn?: AskTurn) => !!turn && !turn.answer && !turn.error;
-function numbered(text: string, evidence: Evidence[]) {
-  return text.replace(/\[([\da-f-]{36})\]/gi, (_, id) => {
-    const i = evidence.findIndex((e) => e.segmentId === id);
-    return i < 0 ? "" : `[${i + 1}]`;
+const sourceLabel = (e: Evidence, number: number) =>
+  `${e.frameId ? t("画面") : t("原文")} ${number}`;
+
+// CommonMark leaves **决定：**次日开会 literal. Only fix labels in prose.
+function emphasizeLabels(text: string) {
+  return text
+    .split(/\*\*([^*\n]+：)\*\*(?=\S)/)
+    .map((s, i) => (i % 2 ? <strong key={i}>{s}</strong> : s));
+}
+
+function numbered(
+  text: string,
+  evidence: Evidence[],
+  render?: (source: Evidence, number: number, key: number) => ReactNode,
+) {
+  return text.split(/\[([\da-f-]{36})\]/i).map((part, key) => {
+    if (key % 2 === 0) return render ? emphasizeLabels(part) : part;
+    const i = evidence.findIndex((e) => e.segmentId === part);
+    if (i < 0) return "";
+    return render ? render(evidence[i], i + 1, key) : `[${i + 1}]`;
   });
 }
+
+const AnswerBody = memo(function AnswerBody({
+  text,
+  evidence,
+  jump,
+}: {
+  text: string;
+  evidence?: Evidence[];
+  jump: (source: Evidence) => void;
+}) {
+  // A streamed chunk can end halfway through a segment ID.
+  const content = evidence
+    ? text
+    : text.replace(/\[[\da-f-]{36}\]|\[[\da-f-]{1,36}$/gi, "");
+  return (
+    <div className="qa-body" aria-live="off">
+      {compiler(content, {
+        wrapper: null,
+        forceBlock: true,
+        breaks: true,
+        optimizeForStreaming: !evidence,
+        disableFrontmatter: true,
+        disableParsingRawHTML: true,
+        disableAutoLink: true,
+        slugify: () => "",
+        overrides: {
+          a: ({ children }: { children: ReactNode }) => children,
+          img: ({ alt }: { alt?: string }) => alt,
+        },
+        renderRule(next, node, _, state) {
+          if (
+            node.type === RuleType.codeBlock ||
+            node.type === RuleType.codeInline
+          ) {
+            const code = (
+              <code key={state.key}>{numbered(node.text, evidence ?? [])}</code>
+            );
+            return node.type === RuleType.codeBlock ? (
+              <pre key={state.key}>{code}</pre>
+            ) : (
+              code
+            );
+          }
+          if (node.type === RuleType.table)
+            return (
+              <div className="qa-table" key={state.key}>
+                {next()}
+              </div>
+            );
+          if (node.type !== RuleType.text) return next();
+          return (
+            <Fragment key={state.key}>
+              {numbered(node.text, evidence ?? [], (source, number, key) => (
+                <button
+                  key={key}
+                  className="qa-citation"
+                  aria-label={sourceLabel(source, number)}
+                  title={source.quote}
+                  onClick={() => jump(source)}
+                >
+                  [{number}]
+                </button>
+              ))}
+            </Fragment>
+          );
+        },
+      })}
+    </div>
+  );
+});
 
 export function MeetingAsk({
   state,
   initialScope,
   run,
-  refs,
+  jump,
 }: {
   state: State;
   initialScope: string;
   run: Bridge["invoke"];
-  refs: (e: Evidence[]) => ReactNode;
+  jump: (source: Evidence) => void;
 }) {
   const [threads, setThreads] = useState<AskThread[]>([]);
   const [threadId, setThreadId] = useState("");
@@ -153,10 +248,21 @@ export function MeetingAsk({
     }, 1500);
     return () => clearTimeout(timer);
   }, [turns, threadId]);
-  useEffect(() => {
-    if (follow.current && feed.current)
-      feed.current.scrollTop = feed.current.scrollHeight;
-  }, [turns, progress]);
+  useLayoutEffect(() => {
+    const el = feed.current;
+    if (!follow.current || !el || !turns.length) return;
+    // Keep the beginning of a long, non-streamed answer in view.
+    const answer = el.lastElementChild?.querySelector(".answer");
+    if (!busy && answer) {
+      const top =
+        answer.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      if (top > 12) {
+        el.scrollTop += top - 12;
+        return;
+      }
+    }
+    el.scrollTop = el.scrollHeight;
+  }, [turns, progress, busy]);
   async function send(text: string, all: boolean) {
     if (!valid || busy || loading || !text.trim()) return;
     if (from && to && from > to) {
@@ -234,7 +340,7 @@ export function MeetingAsk({
   function copy(turn: AskTurn) {
     const { text, evidence } = turn.answer!;
     const content = [
-      numbered(text, evidence),
+      numbered(text, evidence).join(""),
       ...evidence.map((e, i) => `[${i + 1}] ${e.quote}`),
     ].join("\n");
     void navigator.clipboard
@@ -427,14 +533,33 @@ export function MeetingAsk({
                     {turn.full && <span>{t("逐段核对")}</span>}
                     {turn.answer && (
                       <button onClick={() => copy(turn)}>
+                        <Icon name={copied === turn.id ? "check" : "copy"} />
                         {copied === turn.id ? t("已复制") : t("复制")}
                       </button>
                     )}
                   </div>
                   {turn.answer ? (
                     <>
-                      <p>{numbered(turn.answer.text, turn.answer.evidence)}</p>
-                      {refs(turn.answer.evidence)}
+                      <AnswerBody
+                        text={turn.answer.text}
+                        evidence={turn.answer.evidence}
+                        jump={jump}
+                      />
+                      {turn.answer.evidence.length > 0 && (
+                        <div className="evidence">
+                          {turn.answer.evidence.map((source, i) => (
+                            <button
+                              key={i}
+                              title={source.quote}
+                              onClick={() => jump(source)}
+                            >
+                              <strong>{sourceLabel(source, i + 1)}</strong>
+                              <span>{source.quote}</span>
+                              <Icon name="chevron" />
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       <small>{localizeMessage(turn.answer.coverage)}</small>
                     </>
                   ) : turn.error ? (
@@ -459,7 +584,7 @@ export function MeetingAsk({
                               : t("正在检索与核对…")}
                       </strong>
                       {progress?.preview && (
-                        <p aria-live="off">{progress.preview}</p>
+                        <AnswerBody text={progress.preview} jump={jump} />
                       )}
                       {progress && (
                         <small>
