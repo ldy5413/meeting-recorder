@@ -88,7 +88,11 @@ test("post-recording transcription requires a saved recording and stays local wi
     const job = f.services.start(f.m.id, "transcribeLocal");
     assert.equal((await settled(f.services, job.id)).status, "complete");
     assert.equal(job.kind, "transcribe");
-    assert.deepEqual(job.transcription, { mode: "local", language: "en" });
+    assert.deepEqual(job.transcription, {
+      mode: "local",
+      language: "en",
+      protocol: "jobs",
+    });
     assert.equal(settings.asrMode, "remote");
   } finally {
     f.close();

@@ -58,6 +58,12 @@ import {
   type VisualFrame,
 } from "../shared/types";
 import { Store, checkEvidence, validateClaims } from "./store";
+import {
+  DiarizedTranscriptionSchema,
+  OPENAI_ASR_TIMEOUT_MS,
+  mapDiarizedSegments,
+  retryDelayMs,
+} from "./asr-openai";
 import type { LocalAsrRunner } from "./local-asr";
 import { synthesizeMinutes } from "./minutes";
 import {
@@ -838,6 +844,21 @@ export class Services {
         !(visual && m.video?.hasAudio === false))
     )
       throw new Error("请先完成转录");
+    if (
+      kind === "speakers" &&
+      (this.config().asrProtocol ?? "jobs") === "openai"
+    )
+      throw new Error(
+        "OpenAI 兼容协议不支持单独的说话人修复；请改用内置本地转写或任务协议服务",
+      );
+    if (
+      kind === "transcribe" &&
+      requested !== "transcribeLocal" &&
+      (this.config().asrMode ?? "remote") === "remote" &&
+      (this.config().asrProtocol ?? "jobs") === "openai" &&
+      !this.config().asrModel?.trim()
+    )
+      throw new Error("请在设置中填写转录模型名称（OpenAI 兼容协议）");
     if (visual && !m.video) throw new Error("此会议没有录像");
     if ((visual || kind === "visuals") && !this.config().visualConsent)
       throw new Error("请先在服务设置中确认向分析服务发送关键画面");
@@ -866,6 +887,7 @@ export class Services {
                   ? "local"
                   : (this.config().asrMode ?? "remote"),
               language: m.context?.transcriptionLanguage ?? "zh",
+              protocol: this.config().asrProtocol ?? "jobs",
             }
           : undefined,
       useVisuals: visual,
@@ -990,6 +1012,122 @@ export class Services {
     return this.secret("asrKey")
       ? { Authorization: `Bearer ${this.secret("asrKey")}` }
       : { Authorization: "" };
+  }
+  /** OpenAI 兼容协议：单次同步请求整场录音，映射 diarized_json 到应用分段。 */
+  private async openAiTranscribe(
+    m: Meeting,
+    j: Job,
+    signal: AbortSignal,
+    save: () => void,
+  ): Promise<{ segments: Segment[]; raw: unknown }> {
+    if (j.kind === "speakers")
+      throw new Error(
+        "OpenAI 兼容协议不支持单独的说话人修复；请改用内置本地转写或任务协议服务",
+      );
+    const model = this.config().asrModel?.trim();
+    if (!model)
+      throw new Error("请在设置中填写转录模型名称（OpenAI 兼容协议）");
+    j.remoteUrl ??= this.config().asrUrl;
+    const keywords = j.snapshot?.keywords ?? [];
+    const audioFile = await videoAudio(this.audioDir, m, signal);
+    j.step = "转录中（OpenAI 兼容服务）";
+    save();
+    const form = new FormData();
+    form.append("model", model);
+    form.append("language", j.transcription?.language ?? "zh");
+    form.append("response_format", "diarized_json");
+    // 热词只传关键词，不传会议背景；与内置模型评估口径一致。
+    if (keywords.length)
+      form.append("prompt", keywords.join(" ").slice(0, 2000));
+    form.append(
+      "file",
+      await openAsBlob(audioFile),
+      m.video ? `${m.id}.wav` : m.audio!,
+    );
+    const url = endpoint(j.remoteUrl, "v1/audio/transcriptions");
+    let attempt = 0;
+    for (;;) {
+      let res: Response;
+      try {
+        // 连接类错误（断网、超时）交给统一恢复；非 2xx 直接返回，由下方按状态码退避。
+        res = await withConnectionRecovery(
+          () =>
+            fetch(url, {
+              method: "POST",
+              headers: this.asrHeaders(),
+              body: form,
+              signal: AbortSignal.any([
+                signal,
+                AbortSignal.timeout(OPENAI_ASR_TIMEOUT_MS),
+              ]),
+            }),
+          signal,
+        );
+      } catch (e) {
+        signal.throwIfAborted();
+        if (
+          !(e instanceof TypeError) &&
+          !(e instanceof Error && e.name === "TimeoutError")
+        )
+          throw e;
+        const cause =
+          (e as { cause?: { code?: string } }).cause?.code ||
+          (e instanceof Error ? e.message : "网络错误");
+        throw new Error(
+          `无法连接转录服务 ${j.remoteUrl}（${cause}）。请检查设置中的转录服务 URL 与网络后重试。录音已保存在本机。`,
+        );
+      }
+      if (res.ok) {
+        const raw = await res.json();
+        const diarized = DiarizedTranscriptionSchema.parse(raw);
+        if (!diarized.segments.length)
+          throw new Error(
+            "转录服务未返回分段；纯文本格式不符合本应用要求，请确认服务支持 response_format=diarized_json",
+          );
+        return {
+          segments: mapDiarizedSegments(diarized),
+          raw: { protocol: "openai", response: diarized },
+        };
+      }
+      const detail = await res.text().catch(() => "");
+      let code = "";
+      try {
+        code = JSON.parse(detail).error?.code ?? "";
+      } catch {
+        // 服务端错误体不是 JSON 时只保留状态码
+      }
+      await res.body?.cancel().catch(() => {});
+      const delay = retryDelayMs(res.status, attempt);
+      if (delay === null) {
+        const hint =
+          res.status === 401 || res.status === 403
+            ? "请检查设置中的转录服务访问令牌"
+            : res.status === 404
+              ? "请检查转录服务 URL，需指向支持 /v1/audio/transcriptions 的 OpenAI 兼容服务"
+              : res.status === 429
+                ? "转录服务忙"
+                : "请检查转录服务状态后重试";
+        throw new ServiceFailure(
+          `转录服务 HTTP ${res.status}：${hint}${code ? `（${code}）` : ""}`,
+          res,
+        );
+      }
+      attempt++;
+      j.step = "转录服务忙，等待重试";
+      save();
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, delay);
+        signal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            reject(new Error("任务已取消"));
+          },
+          { once: true },
+        );
+      });
+      signal.throwIfAborted();
+    }
   }
   async prepareVisuals(
     m: Meeting,
@@ -1133,141 +1271,149 @@ export class Services {
       ) {
         let result: any;
         // Old persisted jobs remain bound to their remote job/endpoint.
-        j.transcription ??= { mode: "remote", language: "zh" };
+        j.transcription ??= {
+          mode: "remote",
+          language: "zh",
+          protocol: this.config().asrProtocol ?? "jobs",
+        };
         if (j.transcription.mode === "local") {
           result = await localSpeech();
         } else {
           if (!this.config().consent)
             throw new Error("请先在设置中确认数据发送说明");
-          j.remoteUrl ??= this.config().asrUrl;
-          const request = async (path: string, init: RequestInit = {}) => {
-            const url = endpoint(j.remoteUrl!, path);
-            try {
-              return await withConnectionRecovery(async () => {
-                const res = await fetch(url, {
-                  ...init,
-                  headers: { ...this.asrHeaders(), ...init.headers },
-                  signal: AbortSignal.any([
-                    ctrl.signal,
-                    AbortSignal.timeout(120000),
-                  ]),
-                });
-                if (!res.ok) {
-                  const hint =
-                    res.status === 401 || res.status === 403
-                      ? "请检查设置中的转录服务访问令牌"
-                      : res.status === 404
-                        ? "请检查转录服务 URL，需指向支持 /jobs 的转录服务"
-                        : "请检查转录服务状态后重试";
-                  await res.body?.cancel();
-                  throw new ServiceFailure(
-                    `转录服务 HTTP ${res.status}：${hint}`,
-                    res,
+          if (j.transcription.protocol === "openai") {
+            result = await this.openAiTranscribe(m, j, ctrl.signal, save);
+          } else {
+            j.remoteUrl ??= this.config().asrUrl;
+            const request = async (path: string, init: RequestInit = {}) => {
+              const url = endpoint(j.remoteUrl!, path);
+              try {
+                return await withConnectionRecovery(async () => {
+                  const res = await fetch(url, {
+                    ...init,
+                    headers: { ...this.asrHeaders(), ...init.headers },
+                    signal: AbortSignal.any([
+                      ctrl.signal,
+                      AbortSignal.timeout(120000),
+                    ]),
+                  });
+                  if (!res.ok) {
+                    const hint =
+                      res.status === 401 || res.status === 403
+                        ? "请检查设置中的转录服务访问令牌"
+                        : res.status === 404
+                          ? "请检查转录服务 URL，需指向支持 /jobs 的转录服务"
+                          : "请检查转录服务状态后重试";
+                    await res.body?.cancel();
+                    throw new ServiceFailure(
+                      `转录服务 HTTP ${res.status}：${hint}`,
+                      res,
+                    );
+                  }
+                  return res.json() as Promise<any>;
+                }, ctrl.signal);
+              } catch (e) {
+                ctrl.signal.throwIfAborted();
+                if (
+                  !(e instanceof TypeError) &&
+                  !(e instanceof Error && e.name === "TimeoutError")
+                )
+                  throw e;
+                const cause =
+                  e instanceof Error
+                    ? (e.cause as { code?: string } | undefined)
+                    : undefined;
+                const detail =
+                  cause?.code || (e instanceof Error ? e.message : "网络错误");
+                throw new Error(
+                  `无法连接转录服务 ${j.remoteUrl}（${detail}）。请先启动转录服务，并在设置中检查转录服务 URL，然后重试。录音已保存在本机。`,
+                );
+              }
+            };
+            if (!j.remoteId) {
+              if (j.kind === "speakers") {
+                const health = await request("health");
+                if (health.speaker_resolution_version !== 1)
+                  throw new Error(
+                    "转录服务尚不支持自动统一说话人，请更新并重启转录服务",
                   );
-                }
-                return res.json() as Promise<any>;
-              }, ctrl.signal);
-            } catch (e) {
-              ctrl.signal.throwIfAborted();
-              if (
-                !(e instanceof TypeError) &&
-                !(e instanceof Error && e.name === "TimeoutError")
-              )
-                throw e;
-              const cause =
-                e instanceof Error
-                  ? (e.cause as { code?: string } | undefined)
-                  : undefined;
-              const detail =
-                cause?.code || (e instanceof Error ? e.message : "网络错误");
-              throw new Error(
-                `无法连接转录服务 ${j.remoteUrl}（${detail}）。请先启动转录服务，并在设置中检查转录服务 URL，然后重试。录音已保存在本机。`,
+                if (
+                  j.expectedSpeakers !== undefined &&
+                  health.speaker_count_hint !== true
+                )
+                  throw new Error(
+                    "转录服务尚不支持指定发言人数，请更新并重启转录服务",
+                  );
+              }
+              j.step =
+                m.video && m.mediaType !== "audio"
+                  ? "在本机提取录像音轨"
+                  : "上传音频";
+              save();
+              const audioFile = await videoAudio(this.audioDir, m, ctrl.signal);
+              j.step = "上传音频";
+              save();
+              const form = new FormData();
+              form.append("context_info", contextInfo(j.snapshot));
+              if (j.kind === "speakers") {
+                form.append("task", "speakers");
+                form.append("segments", JSON.stringify(m.segments));
+                form.append("speaker_names", JSON.stringify(m.speakers));
+                if (j.expectedSpeakers !== undefined)
+                  form.append("expected_speakers", String(j.expectedSpeakers));
+              }
+              form.append(
+                "audio",
+                await openAsBlob(audioFile),
+                m.video ? `${m.id}.wav` : m.audio!,
               );
-            }
-          };
-          if (!j.remoteId) {
-            if (j.kind === "speakers") {
-              const health = await request("health");
-              if (health.speaker_resolution_version !== 1)
-                throw new Error(
-                  "转录服务尚不支持自动统一说话人，请更新并重启转录服务",
-                );
-              if (
-                j.expectedSpeakers !== undefined &&
-                health.speaker_count_hint !== true
-              )
-                throw new Error(
-                  "转录服务尚不支持指定发言人数，请更新并重启转录服务",
-                );
-            }
-            j.step =
-              m.video && m.mediaType !== "audio"
-                ? "在本机提取录像音轨"
-                : "上传音频";
-            save();
-            const audioFile = await videoAudio(this.audioDir, m, ctrl.signal);
-            j.step = "上传音频";
-            save();
-            const form = new FormData();
-            form.append("context_info", contextInfo(j.snapshot));
-            if (j.kind === "speakers") {
-              form.append("task", "speakers");
-              form.append("segments", JSON.stringify(m.segments));
-              form.append("speaker_names", JSON.stringify(m.speakers));
-              if (j.expectedSpeakers !== undefined)
-                form.append("expected_speakers", String(j.expectedSpeakers));
-            }
-            form.append(
-              "audio",
-              await openAsBlob(audioFile),
-              m.video ? `${m.id}.wav` : m.audio!,
-            );
-            const remote = await request("jobs", {
-              method: "POST",
-              body: form,
-              headers: { "Idempotency-Key": j.id },
-            });
-            j.remoteId = z.string().uuid().parse(remote.id);
-            save();
-          }
-          j.step = j.kind === "speakers" ? "等待统一说话人" : "等待转录";
-          save();
-          while (true) {
-            result = await request(`jobs/${j.remoteId}`);
-            const progress =
-              result.status === "queued"
-                ? "等待转录服务队列"
-                : typeof result.step === "string"
-                  ? result.step.slice(0, 200)
-                  : "等待转录";
-            const nextStep =
-              Number.isInteger(result.total_chunks) &&
-              result.total_chunks > 0 &&
-              Number.isInteger(result.completed_chunks)
-                ? `${progress}（${result.completed_chunks}/${result.total_chunks}）`
-                : progress;
-            if (j.step !== nextStep) {
-              j.step = nextStep;
+              const remote = await request("jobs", {
+                method: "POST",
+                body: form,
+                headers: { "Idempotency-Key": j.id },
+              });
+              j.remoteId = z.string().uuid().parse(remote.id);
               save();
             }
-            if (result.status === "complete") break;
-            if (["failed", "cancelled"].includes(result.status)) {
-              j.remoteId = null;
-              save();
-              throw new Error(result.error || "远程任务未完成");
+            j.step = j.kind === "speakers" ? "等待统一说话人" : "等待转录";
+            save();
+            while (true) {
+              result = await request(`jobs/${j.remoteId}`);
+              const progress =
+                result.status === "queued"
+                  ? "等待转录服务队列"
+                  : typeof result.step === "string"
+                    ? result.step.slice(0, 200)
+                    : "等待转录";
+              const nextStep =
+                Number.isInteger(result.total_chunks) &&
+                result.total_chunks > 0 &&
+                Number.isInteger(result.completed_chunks)
+                  ? `${progress}（${result.completed_chunks}/${result.total_chunks}）`
+                  : progress;
+              if (j.step !== nextStep) {
+                j.step = nextStep;
+                save();
+              }
+              if (result.status === "complete") break;
+              if (["failed", "cancelled"].includes(result.status)) {
+                j.remoteId = null;
+                save();
+                throw new Error(result.error || "远程任务未完成");
+              }
+              await new Promise<void>((resolve, reject) => {
+                const done = () => {
+                  ctrl.signal.removeEventListener("abort", abort);
+                  resolve();
+                };
+                const timer = setTimeout(done, 2000);
+                const abort = () => {
+                  clearTimeout(timer);
+                  reject(new Error("任务已取消"));
+                };
+                ctrl.signal.addEventListener("abort", abort, { once: true });
+              });
             }
-            await new Promise<void>((resolve, reject) => {
-              const done = () => {
-                ctrl.signal.removeEventListener("abort", abort);
-                resolve();
-              };
-              const timer = setTimeout(done, 2000);
-              const abort = () => {
-                clearTimeout(timer);
-                reject(new Error("任务已取消"));
-              };
-              ctrl.signal.addEventListener("abort", abort, { once: true });
-            });
           }
         }
         ctrl.signal.throwIfAborted();

@@ -2608,6 +2608,9 @@ function SettingsPanel({
 }) {
   const [message, setMessage] = useState("");
   const [asrMode, setAsrMode] = useState(state.settings.asrMode ?? "remote");
+  const [asrProtocol, setAsrProtocol] = useState(
+    state.settings.asrProtocol ?? "jobs",
+  );
   return (
     <>
       {section === "services" && (
@@ -2624,6 +2627,8 @@ function SettingsPanel({
                 settings: Settings = {
                   ...state.settings,
                   asrMode,
+                  asrProtocol,
+                  asrModel: (f.get("asrModel") as string)?.trim() ?? "",
                   asrUrl: (f.get("asrUrl") as string) || state.settings.asrUrl,
                   baseUrl: f.get("baseUrl") as string,
                   model: f.get("model") as string,
@@ -2769,34 +2774,73 @@ function SettingsPanel({
                   </div>
                 </>
               ) : (
-                <div className="settings-grid">
+                <>
                   <label>
-                    {t("转录服务 URL")}
-                    <input
-                      name="asrUrl"
-                      type="url"
-                      required
-                      defaultValue={state.settings.asrUrl}
-                    />
+                    {t("远程协议")}
+                    <select
+                      aria-label={t("远程协议")}
+                      value={asrProtocol}
+                      onChange={(e) =>
+                        setAsrProtocol(e.target.value as "openai" | "jobs")
+                      }
+                    >
+                      <option value="openai">{t("OpenAI 兼容")}</option>
+                      <option value="jobs">{t("任务协议（旧版）")}</option>
+                    </select>
                     <small>
-                      {t(
-                        "转录需要单独运行转录服务。本机地址仅在该服务已启动时可用；安装桌面应用不会自动启动服务。",
-                      )}
+                      {asrProtocol === "openai"
+                        ? t(
+                            "向服务根地址的 /v1/audio/transcriptions 同步提交整场录音，按说话人回合返回分段；不支持说话人修复。",
+                          )
+                        : t(
+                            "转录需要单独运行转录服务。本机地址仅在该服务已启动时可用；安装桌面应用不会自动启动服务。",
+                          )}
                     </small>
                   </label>
-                  <label>
-                    {t("转录服务访问令牌")}
-                    <input
-                      name="asrKey"
-                      type="password"
-                      placeholder={
-                        state.settings.hasAsrKey
-                          ? t("已保存（留空保持）")
-                          : t("本机服务可留空")
-                      }
-                    />
-                  </label>
-                </div>
+                  <div className="settings-grid">
+                    <label>
+                      {t("转录服务 URL")}
+                      <input
+                        name="asrUrl"
+                        type="url"
+                        required
+                        defaultValue={state.settings.asrUrl}
+                      />
+                      <small>
+                        {asrProtocol === "openai"
+                          ? t(
+                              "填服务根地址，如 http://host:8105。公网地址要求 HTTPS；本机与私网 IP 允许 HTTP。",
+                            )
+                          : t(
+                              "转录需要单独运行转录服务。本机地址仅在该服务已启动时可用；安装桌面应用不会自动启动服务。",
+                            )}
+                      </small>
+                    </label>
+                    {asrProtocol === "openai" && (
+                      <label>
+                        {t("转录模型名称")}
+                        <input
+                          name="asrModel"
+                          defaultValue={state.settings.asrModel ?? ""}
+                          placeholder={t("服务支持的模型名")}
+                        />
+                        <small>{t("服务端模型名，如 qwen3-asr-1.7b。")}</small>
+                      </label>
+                    )}
+                    <label>
+                      {t("转录服务访问令牌")}
+                      <input
+                        name="asrKey"
+                        type="password"
+                        placeholder={
+                          state.settings.hasAsrKey
+                            ? t("已保存（留空保持）")
+                            : t("本机服务可留空")
+                        }
+                      />
+                    </label>
+                  </div>
+                </>
               )}
             </section>
             <section className="settings-section">

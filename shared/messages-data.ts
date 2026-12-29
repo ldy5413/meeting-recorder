@@ -314,6 +314,19 @@ export const messages = {
     "Check the transcription access token in settings",
   "请检查转录服务 URL，需指向支持 /jobs 的转录服务":
     "Check the transcription URL; it must point to a service supporting /jobs",
+  "请检查转录服务 URL，需指向支持 /v1/audio/transcriptions 的 OpenAI 兼容服务":
+    "Check the transcription URL; it must point to an OpenAI-compatible service supporting /v1/audio/transcriptions",
+  转录服务忙: "Transcription service is busy",
+  "转录服务未返回分段；纯文本格式不符合本应用要求，请确认服务支持 response_format=diarized_json":
+    "The transcription service returned no segments; plain-text output is not supported. Confirm the service supports response_format=diarized_json",
+  "请在设置中填写转录模型名称（OpenAI 兼容协议）":
+    "Fill in the transcription model name in settings (OpenAI-compatible protocol)",
+  "OpenAI 兼容协议不支持单独的说话人修复；请改用内置本地转写或任务协议服务":
+    "The OpenAI-compatible protocol does not support speaker-only repair. Use built-in local transcription or a legacy job-protocol service",
+  "无法连接转录服务 {p0}（{p1}）。请检查设置中的转录服务 URL 与网络后重试。录音已保存在本机。":
+    "Cannot connect to transcription service {p0} ({p1}). Check the transcription URL and network in settings, then retry. Your recording is saved locally.",
+  "转录中（OpenAI 兼容服务）": "Transcribing (OpenAI-compatible service)",
+  "转录服务忙，等待重试": "Transcription service busy; retrying",
   请检查转录服务状态后重试: "Check the transcription service and retry",
   "转录服务尚不支持自动统一说话人，请更新并重启转录服务":
     "The transcription service does not support speaker resolution. Update and restart it.",
@@ -1077,6 +1090,16 @@ export const messages = {
   "转录服务 URL": "Transcription service URL",
   "转录需要单独运行转录服务。本机地址仅在该服务已启动时可用；安装桌面应用不会自动启动服务。":
     "Run the transcription service separately. The local address works only while the service is running; installing the app does not start it.",
+  远程协议: "Remote protocol",
+  "OpenAI 兼容": "OpenAI-compatible",
+  "任务协议（旧版）": "Legacy job protocol",
+  "向服务根地址的 /v1/audio/transcriptions 同步提交整场录音，按说话人回合返回分段；不支持说话人修复。":
+    "Sends the whole recording synchronously to /v1/audio/transcriptions on the service root and receives speaker-turn segments; speaker-only repair is not supported.",
+  "填服务根地址，如 http://host:8105。公网地址要求 HTTPS；本机与私网 IP 允许 HTTP。":
+    "Enter the service root, e.g. http://host:8105. Public hosts require HTTPS; localhost and private IPv4 allow HTTP.",
+  转录模型名称: "Transcription model name",
+  "服务端模型名，如 qwen3-asr-1.7b。":
+    "Model id served by the ASR service, e.g. qwen3-asr-1.7b.",
   转录服务访问令牌: "Transcription access token",
   "已保存（留空保持）": "Saved (leave blank to keep)",
   本机服务可留空: "Optional for local services",

@@ -285,7 +285,11 @@ export interface Job {
   modelRepairs?: number;
   // A failed synthesis can still offer individually checked excerpts. Never a formal version.
   brief?: z.infer<typeof BriefSchema>;
-  transcription?: { mode: "local" | "remote"; language: "zh" | "en" };
+  transcription?: {
+    mode: "local" | "remote";
+    language: "zh" | "en";
+    protocol?: "openai" | "jobs";
+  };
   language?: ResolvedLanguage;
   stepMessage?: Message;
   errorMessage?: Message;
@@ -319,6 +323,8 @@ export const SettingsSchema = z.object({
   ambient: AmbientSettingsSchema.optional(),
   recordingGuard: GuardSettingsSchema.optional(),
   asrMode: z.enum(["local", "remote"]).optional(),
+  asrProtocol: z.enum(["openai", "jobs"]).optional(),
+  asrModel: z.string().max(200).optional(),
   uiLanguage: UiLanguageSchema.optional(),
   defaultReportLanguage: ReportLanguageSchema.optional(),
   asrUrl: z.string().url(),

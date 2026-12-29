@@ -175,6 +175,7 @@ const settingsPath = () => join(app.getPath("userData"), "settings.json");
 const defaults: Settings = {
   ambient: ambientDefaults,
   asrMode: process.platform === "win32" ? "local" : "remote",
+  asrProtocol: "jobs",
   asrUrl: "http://127.0.0.1:8765",
   baseUrl: "https://api.example.com/v1",
   model: "",
