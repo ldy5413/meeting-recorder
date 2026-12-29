@@ -13,6 +13,8 @@ Local recording · Chinese & English transcription · Evidence-linked minutes
 [![Local ASR](https://img.shields.io/badge/Local_ASR-CPU-256C57?style=flat-square)](docs/bundled-asr.md)
 [![Node.js](https://img.shields.io/badge/Node.js-24-455468?style=flat-square)](#run-from-source)
 
+[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-x64-1478D4?style=for-the-badge&logo=windows)](https://github.com/ldy5413/meeting-recorder/releases/latest/download/Meeting-Recorder-Setup.exe) · [SHA-256](https://github.com/ldy5413/meeting-recorder/releases/latest/download/Meeting-Recorder-Setup.exe.sha256)
+
 [Get started](#get-started) · [Screenshots](#screenshots) · [Privacy](#your-data) · [Development](docs/development.md)
 
 </div>
@@ -65,7 +67,7 @@ Windows runs Chinese and English transcription locally on the CPU. Download the 
 | **macOS 14.2+ · Apple Silicon** | ARM64 DMG with an ad hoc signature, not notarized by Apple. Uses an external transcription service; in-app screen recording and full device testing are pending. |
 | **Linux**                       | Used for CI and the optional Python service. The desktop app has not been validated.                                                                             |
 
-Installers are built and published through [GitLab Releases](https://gitlab.lingduyu.top/ldy/meeting-recorder/-/releases). **The upstream project is currently private, so downloads require GitLab access.** GitHub is a source mirror without separate releases. If you only have GitHub access, follow the source instructions below.
+Windows builds are available on [GitHub Releases](https://github.com/ldy5413/meeting-recorder/releases/latest) without sign-in. Compare `Get-FileHash .\Meeting-Recorder-Setup.exe -Algorithm SHA256` with the `.sha256` file before running the unsigned installer. The macOS package is only available on [GitLab Releases](https://gitlab.lingduyu.top/ldy/meeting-recorder/-/releases) with upstream access.
 
 The Windows installer includes the runtime: no separate Python, CUDA or FFmpeg installation is needed. Models download on demand: approximately **1.02 GB** for Chinese, **276 MB** for English, or **1.26 GB** together with shared files. Downloads support pause, resume and integrity checks. Once downloaded, local transcription works offline.
 

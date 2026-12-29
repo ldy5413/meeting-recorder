@@ -157,6 +157,84 @@ function scanSnapshot(directory) {
   );
 }
 
+export function inspectPublic({
+  source,
+  repository,
+  target,
+  root,
+  bootstrap = false,
+}) {
+  const refs = gitText(repository, [
+    "ls-remote",
+    "--refs",
+    "--heads",
+    "--tags",
+    target,
+  ]);
+  let parent;
+  const tags = new Map(),
+    snapshots = new Map();
+  if (refs) {
+    if (bootstrap)
+      throw new Error("Bootstrap requires an empty remote repository");
+    for (const line of refs.split("\n")) {
+      const [oid, ref] = line.split("\t");
+      if (ref === "refs/heads/master") continue;
+      if (!/^refs\/tags\/v\d+\.\d+\.\d+$/.test(ref))
+        throw new Error(`Unexpected public ref: ${ref}`);
+      tags.set(ref.slice("refs/tags/".length), oid);
+    }
+    git(repository, [
+      "fetch",
+      "--quiet",
+      "--no-tags",
+      target,
+      "refs/heads/master",
+    ]);
+    parent = gitText(repository, ["rev-parse", "FETCH_HEAD"]);
+    if (gitText(repository, ["rev-list", "--max-parents=0", parent]) !== root)
+      throw new Error(
+        "Public root differs; refusing to join private or unrelated history",
+      );
+    const history = gitText(repository, [
+      "log",
+      "--format=%H %T %an <%ae>|%cn <%ce>",
+      parent,
+    ]);
+    const identity = `${publicIdentity.name} <${publicIdentity.email}>`;
+    for (const row of history.split("\n")) {
+      const [oid, tree] = row.split(" ");
+      if (row !== `${oid} ${tree} ${identity}|${identity}`)
+        throw new Error(
+          "Unexpected downstream author; review independent changes before synchronizing",
+        );
+      snapshots.set(oid, tree);
+    }
+    // GitHub creates lightweight tags. Only allow a public master ancestor
+    // with the exact file tree from the matching upstream release tag.
+    for (const [tag, oid] of tags) {
+      const ref = `refs/tags/${tag}`;
+      const tree = gitText(source, [
+        "for-each-ref",
+        "--format=%(tree)%(*tree)",
+        ref,
+      ]);
+      if (
+        !snapshots.has(oid) ||
+        snapshots.get(oid) !== tree ||
+        JSON.parse(gitText(repository, ["show", `${oid}:package.json`]))
+          .version !== tag.slice(1)
+      )
+        throw new Error(`Unverified public tag: ${tag}`);
+    }
+  } else if (!bootstrap) {
+    throw new Error(
+      "Public remote is empty; bootstrap must be reviewed separately",
+    );
+  }
+  return { parent, tags, snapshots };
+}
+
 export function syncPublic({
   source,
   ref,
@@ -177,51 +255,13 @@ export function syncPublic({
     git(repository, ["init", "--bare", "--quiet"]);
     git(repository, ["config", "core.autocrlf", "false"]);
     git(repository, ["config", "core.filemode", "false"]);
-    const refs = gitText(repository, [
-      "ls-remote",
-      "--refs",
-      "--heads",
-      "--tags",
+    const { parent } = inspectPublic({
+      source,
+      repository,
       target,
-    ]);
-    let parent;
-    if (refs) {
-      if (bootstrap)
-        throw new Error("Bootstrap requires an empty remote repository");
-      const lines = refs.split("\n");
-      if (lines.length !== 1 || !lines[0].endsWith("\trefs/heads/master"))
-        throw new Error(
-          "Public remote must contain only the master branch, without tags",
-        );
-      git(repository, [
-        "fetch",
-        "--quiet",
-        "--no-tags",
-        target,
-        "refs/heads/master",
-      ]);
-      parent = gitText(repository, ["rev-parse", "FETCH_HEAD"]);
-      if (gitText(repository, ["rev-list", "--max-parents=0", parent]) !== root)
-        throw new Error(
-          "Public root differs; refusing to join private or unrelated history",
-        );
-      const metadata = gitText(repository, [
-        "log",
-        "--format=%an <%ae>|%cn <%ce>",
-        parent,
-      ]);
-      const identity = `${publicIdentity.name} <${publicIdentity.email}>`;
-      if (
-        metadata.split("\n").some((line) => line !== `${identity}|${identity}`)
-      )
-        throw new Error(
-          "Unexpected downstream author; review independent changes before synchronizing",
-        );
-    } else if (!bootstrap) {
-      throw new Error(
-        "Public remote is empty; bootstrap must be reviewed separately",
-      );
-    }
+      root,
+      bootstrap,
+    });
     git(repository, ["--work-tree", payload, "add", "--all", "--force"]);
     // Preserve source executable bits even when the exporter runs on Windows.
     const modes = git(source, ["ls-tree", "-rz", snapshot.commit])

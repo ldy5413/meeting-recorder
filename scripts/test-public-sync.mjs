@@ -1,3 +1,4 @@
+import { releaseTarget, missingAssets, isLatest } from "./github-windows.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -87,7 +88,7 @@ test("unrelated roots, extra tags, scanner failure and foreign authors never cha
   git(f.target, "tag", "unexpected", "master");
   assert.throws(
     () => syncPublic({ ...f, ref, root: first.root }),
-    /without tags/,
+    /Unexpected public ref/,
   );
   git(f.target, "tag", "-d", "unexpected");
   assert.throws(
@@ -129,6 +130,35 @@ test("unrelated roots, extra tags, scanner failure and foreign authors never cha
   assert.equal(git(f.target, "rev-parse", "master"), foreign);
 });
 
+test("release tags must point to the corresponding independent master snapshot", (t) => {
+  const f = fixture(t);
+  const ref = f.commit();
+  const { root } = syncPublic({ ...f, ref, bootstrap: true });
+  git(f.source, "tag", "-a", "v0.2.5", "-m", "private release");
+  git(f.target, "tag", "v0.2.5", "master");
+  f.save("README.md", "Another snapshot of the same version");
+  const next = f.commit();
+  const { publicCommit } = syncPublic({ ...f, ref: next, root });
+  assert.notEqual(root, publicCommit);
+  assert.equal(git(f.target, "rev-parse", "v0.2.5"), root);
+  const sync = () => syncPublic({ ...f, ref: next, root });
+  git(f.target, "branch", "extra", "master");
+  assert.throws(sync, /Unexpected public ref/);
+  git(f.target, "branch", "-d", "extra");
+  git(f.target, "tag", "v0.2.6", "master");
+  assert.throws(sync, /Unverified public tag/);
+  git(f.target, "tag", "-d", "v0.2.6");
+  git(f.target, "update-ref", "refs/tags/v0.2.5", publicCommit);
+  assert.throws(sync, /Unverified public tag/);
+  git(
+    f.target,
+    "update-ref",
+    "refs/tags/v0.2.5",
+    git(f.target, "rev-parse", "master^{tree}"),
+  );
+  assert.throws(sync, /Unverified public tag/);
+});
+
 test("export rejects private file paths, personal metadata, unreviewed binaries and symlinks", (t) => {
   const f = fixture(t);
   for (const [name, value, pattern] of [
@@ -161,4 +191,62 @@ test("export rejects private file paths, personal metadata, unreviewed binaries 
     () => exportSnapshot(f.source, "HEAD", join(f.dir, "link-export")),
     /regular files/,
   );
+});
+
+test("Windows releases select the exact snapshot, not an advanced branch tip", () => {
+  const tags = new Map(),
+    snapshots = new Map([
+      ["tip", "other"],
+      ["older", "release"],
+    ]);
+  assert.equal(
+    releaseTarget({ tags, snapshots }, "v1.0.0", "release"),
+    "older",
+  );
+  assert.equal(
+    releaseTarget({ tags, snapshots }, "v1.0.0", "not-yet-mirrored"),
+    undefined,
+  );
+  tags.set("v1.0.0", "tip");
+  assert.throws(
+    () => releaseTarget({ tags, snapshots }, "v1.0.0", "release"),
+    /different snapshot/,
+  );
+  assert.equal(isLatest(tags, "v0.9.9"), false);
+  tags.set("v1.0.9", "older");
+  assert.equal(isLatest(tags, "v1.0.10"), true);
+});
+
+test("only a matching draft may resume, published binaries are never overwritten", () => {
+  const expected = new Map([
+    ["setup.exe", "abc"],
+    ["setup.exe.sha256", "def"],
+  ]);
+  const assets = [...expected].map(([name, digest]) => ({
+    name,
+    digest: `sha256:${digest}`,
+    state: "uploaded",
+  }));
+  assert.deepEqual(missingAssets({ assets, draft: false }, expected), []);
+  assert.deepEqual(
+    missingAssets({ assets: assets.slice(0, 1), draft: true }, expected),
+    ["setup.exe.sha256"],
+  );
+  assert.throws(
+    () => missingAssets({ assets: [], draft: false }, expected),
+    /incomplete/,
+  );
+  for (const bad of [
+    { name: "mac.dmg" },
+    { digest: "sha256:wrong" },
+    { state: "starter" },
+  ])
+    assert.throws(
+      () =>
+        missingAssets(
+          { assets: [{ ...assets[0], ...bad }], draft: true },
+          expected,
+        ),
+      /mismatched/,
+    );
 });

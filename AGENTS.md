@@ -20,4 +20,9 @@
 - `github_mirror` 只在默认分支推送且验证通过后发布文件快照，公共提交使用 GitHub noreply 邮箱，历史从审核后的根提交开始。只维护公共 `master`，不复制 GitLab 提交对象、其他分支或版本标签。
 - 禁止对公共仓库运行原始 `git push --mirror`、`--all`、`--tags` 或把 GitLab 提交直接推到公共分支。使用 `scripts/public-sync.mjs` 创建独立历史，并核对 `GITHUB_PUBLIC_ROOT`。
 - 公共同步使用新仓库专用部署密钥及 `github-public` 环境变量，与旧镜像凭据分离。凭据只放 CI 变量，不写进仓库或远端 URL。
-- 推送后检查同步任务成功；非快进、根提交变化、意外分支／标签或下游独立提交均须调查，不强制覆盖。安装包和 Release 仍在 GitLab 发布，既有标签不移动。
+- 推送后检查同步任务成功；非快进、根提交变化、意外分支／标签或下游独立提交均须调查，不强制覆盖。GitLab 保持上游发布，既有标签不移动。
+
+用户于 2026-12-28 确认：从 `v0.3.6` 起，GitHub 同时分发 Windows x64 安装包与 SHA-256，不分发 macOS。
+
+- GitHub Release 仅在与 GitLab 版本文件树完全相同的独立公共快照上创建 `vX.Y.Z` 轻量标签，不复制上游标签对象，不移动或删除既有标签。
+- 版本发布时检查 `github_windows` 和公开下载校验结果。GitHub Actions 继续停用。Release 专用凭据只放在受保护的 `github-windows` 环境中。

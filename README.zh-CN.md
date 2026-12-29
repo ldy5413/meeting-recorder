@@ -13,6 +13,8 @@
 [![Local ASR](https://img.shields.io/badge/Local_ASR-CPU-256C57?style=flat-square)](docs/bundled-asr.md)
 [![Node.js](https://img.shields.io/badge/Node.js-24-455468?style=flat-square)](#从源码运行)
 
+[![下载 Windows 安装包](https://img.shields.io/badge/Download_for_Windows-x64-1478D4?style=for-the-badge&logo=windows)](https://github.com/ldy5413/meeting-recorder/releases/latest/download/Meeting-Recorder-Setup.exe) · [SHA-256](https://github.com/ldy5413/meeting-recorder/releases/latest/download/Meeting-Recorder-Setup.exe.sha256)
+
 [快速开始](#快速开始) · [界面预览](#界面预览) · [数据与隐私](#数据与隐私) · [开发文档](docs/development.md)
 
 </div>
@@ -67,7 +69,7 @@ Windows 支持在 CPU 上进行本地中英文转写，模型按需下载，之�
 | **macOS 14.2+ · Apple Silicon** | 提供 ARM64 DMG，使用临时签名，未经 Apple 公证。依赖外部转录服务，完整实机验收及应用内录屏适配尚未完成。 |
 | **Linux**                       | 用于 CI 和可选 Python 服务；桌面端尚未验收。                                                            |
 
-安装包由 [GitLab Releases](https://gitlab.lingduyu.top/ldy/meeting-recorder/-/releases) 构建和发布。**上游目前是私有项目，下载需要相应 GitLab 权限**；只有 GitHub 访问权限时，可按下方步骤从源码运行或构建。GitHub 用作源码下游，未提供独立 Release。
+可从 [GitHub Releases](https://github.com/ldy5413/meeting-recorder/releases/latest) 免登录下载 Windows 安装包。安装包未做代码签名，运行前可在 PowerShell 执行 `Get-FileHash .\Meeting-Recorder-Setup.exe -Algorithm SHA256`，与 `.sha256` 文件比对。macOS 安装包仅在 [GitLab Releases](https://gitlab.lingduyu.top/ldy/meeting-recorder/-/releases) 发布，需要上游访问权限。
 
 Windows 安装版无需自行安装 Python、CUDA 或 FFmpeg。首次转写下载所选语言的模型：中文约 **1.02 GB**，英文约 **276 MB**，两种语言共用部分文件，合计约 **1.26 GB**。支持暂停、继续和文件校验，下载完成后本地转写无需联网。详见[本地转写说明](docs/bundled-asr.md)。
 

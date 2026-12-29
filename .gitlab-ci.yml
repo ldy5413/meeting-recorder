@@ -19,6 +19,43 @@ github_mirror:
   script:
     - bash scripts/sync-github.sh
 
+github_windows:
+  stage: publish
+  image: node:24-bookworm
+  resource_group: github-windows
+  environment:
+    name: github-windows
+    action: prepare
+  variables:
+    GIT_DEPTH: "0"
+  rules:
+    - if: '$CI_PROJECT_PATH != "ldy/meeting-recorder" || $CI_PIPELINE_SOURCE != "push" || $REBUILD_RELEASE_TAG || $MAC_RELEASE_TAG'
+      when: never
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+      needs:
+        - job: windows_release
+          artifacts: true
+    - if: "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"
+      changes:
+        - scripts/github-windows.mjs
+        - .gitlab-ci.yml
+  script:
+    - |
+      test "$CI_COMMIT_REF_PROTECTED" = true || { echo 'Protect the release tag before publishing'; exit 1; }
+      : "${GITHUB_RELEASE_TOKEN:?Missing protected GitHub release token}"
+      apt-get update
+      apt-get install -y --no-install-recommends gh
+      export GH_TOKEN="$GITHUB_RELEASE_TOKEN"
+      if [ -z "${CI_COMMIT_TAG:-}" ]; then
+        # Check the scoped credential on publisher changes without creating a release.
+        gh api user --silent
+        gh api repos/ldy5413/meeting-recorder/releases --silent
+        exit 0
+      fi
+      git fetch --quiet --tags origin
+      installer="release/meeting-recorder-windows-x64-${CI_COMMIT_TAG//./-}.exe"
+      node scripts/github-windows.mjs "$CI_COMMIT_TAG" "$installer"
+
 desktop:
   stage: verify
   image: node:24-bookworm

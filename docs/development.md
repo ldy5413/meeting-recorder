@@ -27,17 +27,24 @@ Electron 44 的 npm 包需要显式执行 `node node_modules/electron/install.js
 
 ## GitHub 下游
 
-GitLab 是唯一上游；[GitHub 公共下游](https://github.com/ldy5413/meeting-recorder) 使用独立的文件快照历史，公共仓库不继承 GitLab 的旧提交、作者元数据、分支或标签。旧 GitHub 镜像保留为私有归档。GitHub Actions、Issues 和 Wiki 停用，安装包及 Release 仍由 GitLab 管理。
+GitLab 是唯一上游；[GitHub 公共下游](https://github.com/ldy5413/meeting-recorder) 使用独立的文件快照历史，公共仓库不继承 GitLab 的旧提交、作者元数据、分支或标签。旧 GitHub 镜像保留为私有归档。GitHub Actions、Issues 和 Wiki 停用，GitLab 统一编译和发布，GitHub Releases 只分发 Windows x64 安装包和 SHA-256。
 
-默认分支推送且常规检查通过后，`publish` 阶段的 `github_mirror` 调用 `scripts/sync-github.sh`。任务通过 `resource_group` 串行执行；若上游默认分支已前进，则跳过旧流水线，避免发布未经该流水线验证的新源码或回退公共文件。版本标签和 Release 重建不触发公共同步。
+默认分支推送且常规检查通过后，`publish` 阶段的 `github_mirror` 调用 `scripts/sync-github.sh`。任务通过 `resource_group` 串行执行；若上游默认分支已前进，则跳过旧流水线，避免发布未经该流水线验证的新源码或回退公共文件。版本标签和 Release 重建不触发源码快照同步。
 
-`scripts/public-sync.mjs` 只读取已提交的文件字节，写入独立临时 Git 库；它不复制源 `.git`、提交消息、作者或标签。公开提交使用固定的 GitHub noreply 身份，只追加到公共 `master`。相同内容不重复提交，删除的源码也会反映到下游；非快进、根提交变化、额外分支／标签及下游独立作者都会中止同步。
+`scripts/public-sync.mjs` 只读取已提交的文件字节，写入独立临时 Git 库；它不复制源 `.git`、提交消息、作者或标签。公开提交使用固定的 GitHub noreply 身份，只追加到公共 `master`。相同内容不重复提交，删除的源码也会反映到下游；非快进、根提交变化、额外分支、未通过校验的标签及下游独立作者都会中止同步。
 
 导出拒绝私人文件路径、个人主目录、非示例内网地址、私人邮箱、符号链接及未审核的二进制。图片与 ZIP 的审核哈希保存在 `scripts/public-assets.json`；更新它们之前应检查图像和压缩包内容，再更新哈希。每次推送前执行固定版本、固定下载校验值的 Gitleaks，失败时不发布。自动扫描不能识别所有业务隐私，仍须人工审阅新增资料。
 
 新仓库使用专用可写 Deploy Key，经 `ssh.github.com:443` 连接；GitLab CI 变量限定到 `github-public` 环境及受保护分支：`GITHUB_PUBLIC_SSH_KEY_B64` 为 Base64 私钥（Masked、Hidden、Raw），`GITHUB_PUBLIC_KNOWN_HOSTS` 为 GitHub 官方 Meta API 的主机公钥（文件变量），`GITHUB_PUBLIC_ROOT` 固定已审核的公共根提交。旧镜像的部署密钥不能访问新仓库。变量值和私钥不纳入 Git。
 
 不得直接向 `github` 推送 GitLab 分支、`--all`、`--tags` 或 `--mirror`。维护者需要复核初始根提交时使用独立暂存库；常规发布只重试 `github_mirror`，不要重建公共历史。隔离原则和初轮审查见[公开检查](open-source-review.md)。同步回归测试为 `node --test scripts/test-public-sync.mjs`，已纳入 `desktop` 验证任务。
+
+### Windows 公开分发
+
+- `vX.Y.Z` 标签流水线中的 `github_windows` 只接收同一流水线 `windows_release` 的 EXE，不重编译。通过独立资源组串行发布，等待最多约十分钟，按 Git 文件树匹配公共 `master` 历史上的快照，不依赖两条流水线的完成顺序。找不到对应快照时停止，先检查 `github_mirror`，不要手工移动标签。
+- GitLab 限定 Maintainer 创建受保护的 `v*` 标签。`GITHUB_RELEASE_TOKEN` 为专用细粒度令牌，仅限目标仓库 Contents 读写和必需的 Metadata 只读；设置为 Protected、Masked and hidden、关闭变量展开，环境范围 `github-windows`。令牌到期前在 GitLab 轮换，不复用本机登录或公开源码部署密钥。
+- GitHub 只对版本格式的标签开放创建，禁止更新和删除。脚本额外校验版本、对应上游标签文件树和公共历史。先创建草稿，确认 `Meeting-Recorder-Setup.exe` 和 `.sha256` 两项摘要后发布；失败可重试同一任务，摘要冲突、额外资产或已有标签错配时停止，不覆盖。macOS 仍只由 GitLab 发布。
+- 补发时先核对 GitLab Release 对应的 Windows 构建任务、下载原包并验证版本和 SHA-256。在已登录 `gh` 且本地上游标签完整的环境执行 `node scripts/github-windows.mjs vX.Y.Z <原包路径>`。不要在公共仓库推送上游标签。
 
 ## 本机产物清理
 
