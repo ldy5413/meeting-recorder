@@ -2,104 +2,70 @@
 
 # Meeting Recorder
 
-**Keep the conversation. Make the next step clear.**
+**Why did we decide that? What changed? What should we ask next?**
 
-Local recording · Chinese & English transcription · Evidence-linked minutes
+[简体中文](README.zh-CN.md) · [Get started](#get-started) · [Your data](#your-data) · [Run from source](#run-from-source)
 
-[简体中文](README.zh-CN.md)
-
-[![License: MIT](https://img.shields.io/badge/License-MIT-1478D4?style=flat-square)](LICENSE)
-[![Windows](https://img.shields.io/badge/Windows-11_x64-1478D4?style=flat-square)](#get-started)
-[![Local ASR](https://img.shields.io/badge/Local_ASR-CPU-256C57?style=flat-square)](docs/bundled-asr.md)
-[![Node.js](https://img.shields.io/badge/Node.js-24-455468?style=flat-square)](#run-from-source)
-
-[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-x64-1478D4?style=for-the-badge&logo=windows)](https://github.com/ldy5413/meeting-recorder/releases/latest/download/Meeting-Recorder-Setup.exe) · [SHA-256](https://github.com/ldy5413/meeting-recorder/releases/latest/download/Meeting-Recorder-Setup.exe.sha256)
-
-[Get started](#get-started) · [Screenshots](#screenshots) · [Privacy](#your-data) · [Development](docs/development.md)
+[**Download for Windows 11 x64**](https://github.com/ldy5413/meeting-recorder/releases/latest/download/Meeting-Recorder-Setup.exe) · [SHA-256](https://github.com/ldy5413/meeting-recorder/releases/latest/download/Meeting-Recorder-Setup.exe.sha256) · [Releases](https://github.com/ldy5413/meeting-recorder/releases/latest)
 
 </div>
 
-![From conversation to clarity — record, transcribe, review](docs/assets/readme-banner.svg)
+Meeting Recorder is a local-first desktop app for keeping track of a project across meetings. Each time you analyze a meeting, **Project memory** connects decisions, open actions and updates to the words that support them. Open the project before your next meeting to see what needs a follow-up and hear the original discussion.
 
-A desktop workspace for your meetings. Keep recordings, transcripts and minutes together, trace conclusions back to their sources, and carry confirmed actions into your projects.
+![Search pilot overview with a question for the next meeting, a followed action and three recent meetings](docs/assets/project-memory-en.png)
 
-Windows runs Chinese and English transcription locally on the CPU. Download the models once, then transcribe offline. Minutes, image analysis and Q&A use a Chat Completions compatible service you configure, including your own hosted models.
+<sub>The desktop app showing a fictional project, Search pilot.</sub>
 
-## What you can do
+## One decision across three meetings
 
-|                                | Features                                                                                                                                                          |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Capture the conversation**   | Record microphone and system audio, capture a window or display on Windows, or import existing audio and video.                                                   |
-| **Transcribe and correct**     | Use Qwen3-ASR for Chinese and SenseVoice for English. Group speakers by voice, seek by timestamp, edit text and retain transcript versions.                       |
-| **Read minutes with evidence** | Generate minutes from templates, expand detailed findings and citations, and review key video frames. Keep earlier versions when changing templates or languages. |
-| **Follow through**             | Confirm suggested actions and decisions before they enter project records, with sources and change history.                                                       |
-| **Ask across meetings**        | Search by meeting, project and date, with citations that take you back to the transcript.                                                                         |
-| **Keep your library**          | Local SQLite storage, Markdown / SRT exports, full backup and restore. Set UI and report languages independently.                                                 |
+On Monday, the team rolls out a new search feature to 10% of users. On Wednesday, they agree to expand the pilot once long queries are stable. By Friday, short queries meet the target, but long ones still time out at peak hours.
 
-## Screenshots
+You're leading the meeting next Monday. Open the project to pick up where the team left off.
 
-![Meeting library with project navigation and meeting overview](docs/design-review/library.png)
+- **Why are we still at 10%?** Open **Ask project**, then follow up with “When did we agree on the conditions for expanding the pilot?” Click a citation to read the exchange or use its timestamp to play the recording, if available.
+- **What happened to the latency tests?** Expand the action in **Threads**. The quotes from kickoff and the rollout review show how a general request to retest became a specific check at peak hours. Star the thread to keep its updates under **Following**.
+- **What should we ask first?** **Meeting prep** puts open actions you follow first and lists decisions to keep in mind. The first three questions also appear on the recording screen for a new project meeting.
+- **What changed last week?** Switch **Weekly brief** to last week and copy the progress, reported completions and decision changes into your update. Each item names the meeting it came from.
 
-<details>
-<summary><strong>Explore evidence, project tracking and Q&A</strong></summary>
-
-**Trace conclusions back to the original transcript**
-
-![Meeting workspace and evidence panel](docs/design-review/workspace.png)
-
-**Track confirmed actions and their history**
-
-![Project tracking](docs/design-review/tracking.png)
-
-**Ask questions within a selected scope**
-
-![Meeting Q&A with citations](docs/design-review/ask.png)
-
-</details>
-
-<sub>Screenshots show the application's design integration tests with synthetic data, in Chinese. They contain no real meetings. The current UI may differ slightly.</sub>
+**Project memory updates automatically. Verification is optional.** Correcting a thread's wording leaves the original minutes intact. Only a manual verification creates or changes a verified record. An action that goes unmentioned in three consecutive analyzed meetings stays open with a “No update in three meetings” label.
 
 ## Get started
 
-| Platform                        | Status                                                                                                                                                           |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Windows 11 x64**              | Primary distribution. Includes the transcription runtime and FFmpeg; supports local transcription and screen recording.                                          |
-| **macOS 14.2+ · Apple Silicon** | ARM64 DMG with an ad hoc signature, not notarized by Apple. Uses an external transcription service; in-app screen recording and full device testing are pending. |
-| **Linux**                       | Used for CI and the optional Python service. The desktop app has not been validated.                                                                             |
+The Windows installer includes the transcription runtime and FFmpeg. You don't need to install Python or CUDA. The installer is unsigned. Before running it, open PowerShell in your downloads folder and compare `Get-FileHash .\Meeting-Recorder-Setup.exe -Algorithm SHA256` with the linked `.sha256` file.
 
-Windows builds are available on [GitHub Releases](https://github.com/ldy5413/meeting-recorder/releases/latest) without sign-in. Compare `Get-FileHash .\Meeting-Recorder-Setup.exe -Algorithm SHA256` with the `.sha256` file before running the unsigned installer. The macOS package is only available on [GitLab Releases](https://gitlab.lingduyu.top/ldy/meeting-recorder/-/releases) with upstream access.
+### Record your first meeting locally
 
-The Windows installer includes the runtime: no separate Python, CUDA or FFmpeg installation is needed. Models download on demand: approximately **1.02 GB** for Chinese, **276 MB** for English, or **1.26 GB** together with shared files. Downloads support pause, resume and integrity checks. Once downloaded, local transcription works offline.
+1. Select **New project** in the sidebar, then create a meeting in that project. Record your microphone and system audio, capture a window or display on Windows, or import existing audio or video.
+2. On Windows, choose Chinese or English and select **Stop and transcribe locally** when you're done. The app downloads the [speech model](docs/bundled-asr.md) on first use, about 1.02 GB for Chinese or 276 MB for English. After that, transcription runs offline on your CPU.
+3. Open **Transcript and playback**. Check names, numbers and speaker labels against the audio by clicking timestamps. Saving edits preserves earlier versions. To try editing without recording anything, import the [sample transcript](fixtures/transcript.json).
 
-1. **Record or import.** Create a meeting, then record audio or your screen, or import WAV, MP3, M4A, MP4, OGG, WebM or FLAC.
-2. **Transcribe and review.** Select Chinese or English. Seek by timestamp and check terminology, numbers and speakers.
-3. **Generate minutes.** Configure your analysis endpoint, model and key in Settings, approve the data scope, and select a template.
-4. **Confirm and follow up.** Review citations, confirm actions and decisions, and use project tracking or Q&A.
-5. **Export or back up.** Export Markdown / SRT, or use a full backup to move your library.
+### Build project memory
 
-You can import the [synthetic transcript](fixtures/transcript.json) to explore editing without an ASR setup. Generating minutes still requires an analysis service.
+1. In **Settings and backup**, enter the endpoint, model and key for a Chat Completions compatible service and review what you allow the app to send. You can host the service yourself. **Minutes and Q&A require an analysis service. Recording and local Windows transcription work independently.**
+2. Open the meeting, select **Generate analysis** and choose a template and report language. Expand a finding to check its sources. For video, you can also review key frames.
+3. Select the project in the sidebar and star an open action. Add your next meeting to the same project and analyze it to see related updates together.
 
-### If you forget to stop recording
+### Turn an impromptu conversation into a meeting
 
-In **Settings → Recording & reminders**, choose when to show a floating reminder. By default, five minutes without detected speech starts a 60-second countdown to stop and save. Speech or **Keep recording** cancels it. Microphone-only recordings default to reminders only because remote participants may be audible only through headphones. You can change this for each recording before you start.
+On Windows, the **Ambient work log** is off by default. **You can only recover a conversation if capture was already running and usable audio is available.** It saves microphone and system audio in clips and takes periodic screenshots of every display. It doesn't record continuous video. Get consent first and review window exclusions, screenshot redactions and retention settings.
 
-Closing the selected window ends a window recording. For other captures, Windows also offers optional, experimental detection of calls ending in Teams, WeCom and Tencent Meeting. It uses local audio session activity and can miss a call or give a false alarm.
+In **All-day workspace**, choose a date and select **Create meeting from a time range**. Preview the audio and choose whether to keep the screenshots. The meeting gets its own copy of the media, so you can still play it after the original clips expire. See the [time range guide](docs/usage.md#从全天记录补建会议).
 
 ## Your data
 
-**The meeting library stays on your device. Model requests follow the services and permissions you configure.**
+Your library lives on your device by default. When you use a remote service, the data you authorize leaves your device and the provider's retention policy applies.
 
-| Operation                           | Where data goes                                                                                                     |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Recording, import and editing       | Your local meeting library.                                                                                         |
-| Built-in Windows transcription      | Your CPU; downloading models does not upload recordings.                                                            |
-| Optional external transcription     | Audio is sent to your configured ASR service, locally or remotely hosted.                                           |
-| Minutes, language detection and Q&A | Relevant transcript text, context, project records, questions and citations go to your configured analysis service. |
-| Image analysis                      | Selected key frames go to your configured vision service, with separate image-sharing consent.                      |
+| Operation                                                        | How the app handles your data                                                                                                                                                                                                            |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Recording, importing, editing and built-in Windows transcription | These run locally. Downloading models doesn't upload recordings. If you choose external transcription, the configured service receives audio, context and keywords.                                                                      |
+| Project memory, meeting prep and weekly briefs                   | The app organizes existing analyses locally. Opening a project doesn't resend past meetings. Analyzing a new meeting may send verified records, automatic summaries of project items and your corrections as context.                    |
+| Minutes, language detection and Q&A                              | The analysis service receives relevant transcript excerpts and context. Q&A also sends your question, retrieved material and citations. Conversations are stored locally. Follow-ups can include excerpts from the last three exchanges. |
+| Image analysis                                                   | With separate permission, selected frames and related text go to an image-capable model. Check for sensitive content before sharing.                                                                                                     |
+| Event and daily summaries                                        | The analysis service receives activity details and related meeting content. Sharing ambient transcript excerpts requires separate permission. You can also opt to share window titles for manual event summaries.                        |
 
-Service keys are encrypted with Electron `safeStorage` and are not exposed to the renderer. **Meeting files and backups are not encrypted as a whole**; manage access to your device and files accordingly. Full backups contain meeting data, media, history and citations, but exclude service credentials and connection settings.
+Electron `safeStorage` encrypts service keys. **Meeting files and backups are not encrypted as a whole.** Export Markdown or SRT, or move your library with a full backup. Backups include media, version history and recently deleted meetings. They exclude service keys and connection settings. Moving meetings to Recently deleted keeps their files on disk.
 
-Default library: `%APPDATA%/meeting-recorder/library` on Windows, or `~/Library/Application Support/meeting-recorder/library` on macOS. Set `MEETING_DATA_DIR` for an isolated development or test directory.
+Speaker labels group similar voices and cannot establish identity. Models can misinterpret an accurate quote. Check important conclusions against the recording. This is a personal workspace without multi-user collaboration or cloud sync.
 
 ## Run from source
 
@@ -111,22 +77,12 @@ cd meeting-recorder
 npm ci
 ```
 
-On Windows, prepare the transcription runtime and FFmpeg before the first run. Repeat after changes to Python inference code:
+On Windows, run `npm run prepare:local-asr` before the first launch and after changes to Python inference code to prepare the runtime and FFmpeg. Start Electron with `npm run dev`. Set `MEETING_DATA_DIR` to use a separate data directory for development or testing.
 
-```powershell
-npm run prepare:local-asr
-```
-
-Launch the Electron app:
-
-```sh
-npm run dev
-```
-
-macOS uses the [optional external ASR service](docs/transcription.md) and requires FFmpeg / FFprobe for media processing during development. Windows can also use external ASR through Settings.
+**macOS 14.2+ on Apple Silicon** uses an [external transcription service](docs/transcription.md) and requires FFmpeg and FFprobe. The ARM64 DMG is available only on [GitLab Releases](https://gitlab.lingduyu.top/ldy/meeting-recorder/-/releases) with upstream access. The app has an ad hoc signature and lacks Apple notarization. Screen recording support and full device testing are pending. The Linux desktop app hasn't been validated.
 
 <details>
-<summary><strong>Checks and packaging</strong></summary>
+<summary>Checks and packaging</summary>
 
 ```sh
 npm run format:check
@@ -146,36 +102,20 @@ npm run dist:win -- --publish never
 npm run dist:mac -- --publish never
 ```
 
-See [development notes](docs/development.md) for Python checks, CI and test dependencies. Code signing and notarization are not guaranteed.
-
 </details>
-
-## Current limits
-
-- Transcription, speaker grouping and model analysis can be wrong. Anonymous speaker labels do not establish identity, and valid citations do not guarantee correct interpretation. Review important conclusions against the recording.
-- Project actions and decisions require human confirmation.
-- Recently deleted meetings remain recoverable, retain their media and appear in full backups. This does not free disk space.
-- This is a personal workspace. Multi-user collaboration, cloud synchronization and live interpretation are not implemented.
 
 ## Documentation and contributions
 
-Most detailed documentation is currently in Chinese:
+Most detailed guides are in Chinese.
 
-| Topic                                  | Documentation                                                                                       |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Usage, languages, backups and recovery | [User guide](docs/usage.md)                                                                         |
-| Local models and transcription         | [Windows ASR](docs/bundled-asr.md) · [Model evaluation](docs/lightweight-asr.md)                    |
-| Context and templates                  | [Context and templates](docs/context-and-templates.md) · [Meeting minutes](docs/meeting-minutes.md) |
-| Video and screen recording             | [Video analysis](docs/video-analysis.md) · [Screen recording](docs/screen-recording.md)             |
-| Self-hosted ASR and speakers           | [ASR deployment](docs/transcription.md) · [Speaker reconciliation](docs/speaker-resolution.md)      |
-| Code, CI and contributions             | [Development](docs/development.md) · [Contributing](CONTRIBUTING.md)                                |
+- [User guide](docs/usage.md) · [Project memory](docs/usage.md#项目记忆) · [Screen recording and reminders](docs/screen-recording.md) · [Video analysis](docs/video-analysis.md)
+- [Windows transcription](docs/bundled-asr.md) · [Model evaluation](docs/lightweight-asr.md) · [Self-hosted transcription](docs/transcription.md) · [Speaker grouping](docs/speaker-resolution.md)
+- [Context and templates](docs/context-and-templates.md) · [Meeting minutes](docs/meeting-minutes.md) · [Development](docs/development.md) · [Contributing](CONTRIBUTING.md)
 
-Built with **Electron · React · TypeScript · SQLite · Python · sherpa-onnx**.
-
-GitLab is the upstream for development, merges and releases. GitHub receives reviewed source snapshots with independent public history and Actions disabled. Read the [contribution guide](CONTRIBUTING.md) before preparing changes.
+Development, merges and releases happen on GitLab. GitHub hosts reviewed source snapshots with an independent public history, Windows installers and SHA-256 checksums.
 
 ## License and acknowledgements
 
 Project code is available under the [MIT License](LICENSE). Thanks to [Electron](https://github.com/electron/electron), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR), [SenseVoice](https://github.com/FunAudioLLM/SenseVoice), [VibeVoice](https://github.com/microsoft/VibeVoice) and [FFmpeg](https://ffmpeg.org/).
 
-Third-party components and models retain their own licenses. See the [model catalog](shared/asr-models.json) and notices included in the installer for sources, checksums and licensing details.
+Third-party components and models retain their own licenses. See the [model catalog](shared/asr-models.json) and installer notices for sources, checksums and licensing details.

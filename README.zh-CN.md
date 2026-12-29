@@ -2,112 +2,74 @@
 
 # 会议手记 · Meeting Recorder
 
-**把讨论留存，把下一步理清。**
+**上次为什么这么定？后来有什么变化？下次开会该问什么？**
 
-本地录制 · 中英文转写 · 有据纪要 · 项目追踪
+[English](README.md) · [快速开始](#快速开始) · [数据与隐私](#数据与隐私) · [从源码运行](#从源码运行)
 
-[English](README.md)
-
-[![License: MIT](https://img.shields.io/badge/License-MIT-1478D4?style=flat-square)](LICENSE)
-[![Windows](https://img.shields.io/badge/Windows-11_x64-1478D4?style=flat-square)](#快速开始)
-[![Local ASR](https://img.shields.io/badge/Local_ASR-CPU-256C57?style=flat-square)](docs/bundled-asr.md)
-[![Node.js](https://img.shields.io/badge/Node.js-24-455468?style=flat-square)](#从源码运行)
-
-[![下载 Windows 安装包](https://img.shields.io/badge/Download_for_Windows-x64-1478D4?style=for-the-badge&logo=windows)](https://github.com/ldy5413/meeting-recorder/releases/latest/download/Meeting-Recorder-Setup.exe) · [SHA-256](https://github.com/ldy5413/meeting-recorder/releases/latest/download/Meeting-Recorder-Setup.exe.sha256)
-
-[快速开始](#快速开始) · [界面预览](#界面预览) · [数据与隐私](#数据与隐私) · [开发文档](docs/development.md)
+[**下载 Windows 11 x64 安装包**](https://github.com/ldy5413/meeting-recorder/releases/latest/download/Meeting-Recorder-Setup.exe) · [SHA-256](https://github.com/ldy5413/meeting-recorder/releases/latest/download/Meeting-Recorder-Setup.exe.sha256) · [版本发布页](https://github.com/ldy5413/meeting-recorder/releases/latest)
 
 </div>
 
-![From conversation to clarity — 本地记录、转写与核对](docs/assets/readme-banner.svg)
+会议手记是一款本地优先的个人桌面应用。把同一项目的会议放在一起，每次分析后，**项目记忆**会自动串起有原文依据的待办、决策和后续进展。下次开会前，打开项目就能看到哪些事值得追问，也能回到当时的原话。
 
-会议手记是一个面向个人的桌面会议工作台：把录音、录像、转录和纪要放在一起，让结论可以回到原文，让确认后的行动持续留在项目里。
+![新版搜索试点的项目概览，显示下次要问的复测问题、最近进展和三场会议](docs/assets/project-memory-zh-CN.png)
 
-Windows 支持在 CPU 上进行本地中英文转写，模型按需下载，之后可离线使用。纪要、画面分析和问答连接你配置的兼容 Chat Completions 的服务，可使用自建模型服务。
+<sub>图中是虚构的「新版搜索试点」项目，截图来自实际桌面应用。</sub>
 
-## 为什么用会议手记
+## 一件事，三场会
 
-|                        | 能做什么                                                                               |
-| ---------------------- | -------------------------------------------------------------------------------------- |
-| **录下来，也留得住**   | 录制麦克风、系统声音，或在 Windows 上录制窗口与屏幕；支持导入常见音视频格式。          |
-| **本地转写，随时校对** | 中文 Qwen3-ASR、英文 SenseVoice；按声音分组，点击时间戳回听，修改文字并保留原文版本。  |
-| **先读纪要，再看依据** | 按模板整理全场重点，展开详细条目、逐字引用与关键画面；切换模板和语言时保留历史结果。   |
-| **让行动接得上**       | 待办、决策经你确认后进入项目记录，保留来源和变更历史。                                 |
-| **跨会议找答案**       | 按会议、项目和日期检索，回答附带原文依据，支持跳回查看。                               |
-| **资料由你保管**       | SQLite 本地会议库，Markdown / SRT 导出，完整备份与恢复；中英文界面和报告语言独立设置。 |
+周一的启动会上，团队决定先让 10% 的用户试用新版搜索。周三复盘时，大家约定等长查询稳定后再扩大范围。到了周五，短查询已经达标，高峰期的长查询仍会超时。
 
-## 界面预览
+下周一轮到你主持例会。打开这个项目，就能从上周留下的问题开始。
 
-![会议库：项目导航、会议速览与列表](docs/design-review/library.png)
+- **为什么还停在 10%？** 在「项目问答」里提问，再追问「扩大试点的条件是哪次会上定的？」点击回答下方的引用，回到对应的转录片段。有录音时，还能从时间戳回听。
+- **复测到哪一步了？** 在「事项追踪」展开复测待办，对照启动会和上线评审的原话，就能看出复测范围已经缩小到高峰期。点亮星标，后续进展会出现在「重点关注」。
+- **下次先问什么？** 「会前提纲」优先列出你关注的未完成待办，并附上相关项目决策。开始新会议时，录制页也能看到前三个问题。
+- **上周推进了什么？** 在「会议周报」切到上周，就能看到会上提到的进展、已报告完成的事项和决策变化。每条都注明了会议来源，可以直接复制到自己的周报里。
 
-<details>
-<summary><strong>展开查看：原文依据、项目追踪与问答</strong></summary>
-
-**结论有出处，历史原文可回查**
-
-![会议详情和原文依据栏](docs/design-review/workspace.png)
-
-**确认后的行动，归入项目记录**
-
-![项目追踪与变更历史](docs/design-review/tracking.png)
-
-**在会议之间提问，也保留引用**
-
-![按范围检索并附带依据的问答](docs/design-review/ask.png)
-
-</details>
-
-<sub>截图来自应用的合成资料界面验收，不含真实会议；展示设计接入时的界面，当前版本可能略有调整。</sub>
+**项目记忆自动更新，无需逐条确认。** 你可以纠正事项的显示文字，原始纪要保持不变。只有人工核实才会写入或更新正式记录。连续三场有分析的会议没再提到某项待办，应用会标记「连续三场未见更新」，待办仍保持打开。
 
 ## 快速开始
 
-### 安装与平台
+Windows 安装版包含转写运行环境和 FFmpeg，无需另装 Python 或 CUDA。安装包未签名，运行前请在下载目录用 PowerShell 执行 `Get-FileHash .\Meeting-Recorder-Setup.exe -Algorithm SHA256`，与上方下载的 `.sha256` 文件比对。
 
-| 平台                            | 当前支持                                                                                                |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| **Windows 11 x64**              | 主要交付平台；包含转写运行程序和 FFmpeg，支持本地转写与应用内录屏。                                     |
-| **macOS 14.2+ · Apple Silicon** | 提供 ARM64 DMG，使用临时签名，未经 Apple 公证。依赖外部转录服务，完整实机验收及应用内录屏适配尚未完成。 |
-| **Linux**                       | 用于 CI 和可选 Python 服务；桌面端尚未验收。                                                            |
+### 先在本机记录一场会
 
-可从 [GitHub Releases](https://github.com/ldy5413/meeting-recorder/releases/latest) 免登录下载 Windows 安装包。安装包未做代码签名，运行前可在 PowerShell 执行 `Get-FileHash .\Meeting-Recorder-Setup.exe -Algorithm SHA256`，与 `.sha256` 文件比对。macOS 安装包仅在 [GitLab Releases](https://gitlab.lingduyu.top/ldy/meeting-recorder/-/releases) 发布，需要上游访问权限。
+1. 在侧栏点击「新建项目」，再新建会议并选好所属项目。可以录制麦克风和系统声音，在 Windows 上录制窗口或屏幕，也可以导入已有音视频。
+2. 在 Windows 上选择中文或英文，录完点击「结束并本地转录」。首次使用按需下载[语音识别模型](docs/bundled-asr.md)，中文约 1.02 GB，英文约 276 MB。之后可在 CPU 上离线转写。
+3. 打开「转录与回听」，点击时间戳核对术语、数字和说话人。保存校对会保留旧版本。想先试试编辑，可以直接导入[示例转录](fixtures/transcript.json)。
 
-Windows 安装版无需自行安装 Python、CUDA 或 FFmpeg。首次转写下载所选语言的模型：中文约 **1.02 GB**，英文约 **276 MB**，两种语言共用部分文件，合计约 **1.26 GB**。支持暂停、继续和文件校验，下载完成后本地转写无需联网。详见[本地转写说明](docs/bundled-asr.md)。
+### 让下一场会接得上
 
-### 从第一场会议开始
+1. 在「设置与备份」填写兼容 Chat Completions 的分析服务地址、模型和密钥，确认允许发送的内容。可以使用自建服务。**生成纪要和问答需要分析服务，录音和 Windows 本地转写可以独立使用。**
+2. 在会议中点击「生成分析」，选择模板和报告语言。展开纪要条目核对原文，分析录像时也可以查看关键画面。
+3. 在侧栏点项目名，给准备跟进的待办加星。下一场会议也归入这个项目，分析后就能在同一处查看关联进展。
 
-1. **创建与记录** — 新建会议，录音／录屏，或导入 WAV、MP3、M4A、MP4、OGG、WebM、FLAC。
-2. **转写与校对** — 选择中文或英文，完成本地转写；点击时间戳回听，核对术语、数字与说话人。
-3. **生成纪要** — 在「设置与备份」配置分析服务 URL、模型和密钥，确认发送范围，再按模板生成纪要。
-4. **核对与跟进** — 展开依据，确认待办和决策；到项目追踪页查看，或跨会议提问。
-5. **导出与备份** — 导出 Markdown / SRT，或创建完整备份迁移到另一台电脑。
+### 临时讨论没有单独录音怎么办？
 
-想先熟悉校对界面，可导入[人工转录示例](fixtures/transcript.json)。它只用于演示和测试，生成纪要仍需配置分析服务。
+Windows 的「全天工作记录」默认关闭。**只有事先开启采集，并且该时段留有可用录音，才能补建会议。** 它会分段保存麦克风和系统声音，定时截取所有显示器的画面，不保存连续视频。开启前请征得相关人员同意，检查排除窗口、截图遮蔽区域和保留天数。
 
-### 忘记停止录制时
-
-在「设置与备份 → 录制与防忘停」调整提醒。默认连续 **5 分钟**未检测到人声会弹出置顶提醒，再过 **60 秒**无人响应就结束并保存。重新检测到人声或点击「继续录制」会取消倒计时。仅录麦克风时默认只提醒，线下开会可在开始前勾选「本次允许自动结束并保存」。
-
-录制独立会议窗口时，关闭该窗口会结束录像。录整个显示器或只录音时，还可选用 Windows [通话结束检测](docs/screen-recording.md#录制与防忘停)。重要会议或长时间静默演示可取消本次自动停止。
+在「全天工作台」按日期回看活动，点击「按时段补建会议」，选中讨论时段，试听录音并决定是否保留截图。保存后，会议拥有独立的素材副本，原始片段过期后仍可回听。详见[按时段补建会议](docs/usage.md#从全天记录补建会议)。
 
 ## 数据与隐私
 
-**会议库保存在本机；模型请求的发送范围由你配置和确认。**
+会议库默认保存在本机。配置远程服务后，你授权发送的数据会离开设备，保留规则由服务提供方决定。
 
-| 操作                   | 数据去向                                                         |
-| ---------------------- | ---------------------------------------------------------------- |
-| 录音、录屏、导入、校对 | 保存到本地会议库。                                               |
-| Windows 内置转写       | 下载模型后在本机 CPU 运行；模型下载不上传录音。                  |
-| 选择外部转录           | 音频发送到你配置的转录服务，可以是本机或自建主机。               |
-| 纪要、语言判定与问答   | 必要的转录、背景、项目记录、问题与引用发送到配置的分析服务。     |
-| 启用画面分析           | 在单独的画面发送许可下，将选定关键画面发送到配置的图片模型服务。 |
+| 操作                                | 数据如何处理                                                                                                                               |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 录制、导入、校对和 Windows 内置转写 | 在本机完成。下载模型不会上传录音。选择外部转录时，音频、背景和关键词会发给配置的转录服务。                                                 |
+| 项目记忆、会前提纲和会议周报        | 在本机整理已有分析。打开项目不会重新上传历史会议。分析新会议时，可能会把同项目的已核实记录、自动整理和人工纠正的事项作为背景发给分析服务。 |
+| 纪要、语言判定与问答                | 分析服务接收相关转录和背景。问答还会发送问题、检索到的资料和引用。对话保存在本地，追问时最多附带最近三轮问答的节选。                       |
+| 画面分析                            | 单独授权后，所选关键画面和相关文字会发送给支持图片输入的模型。请先检查画面中是否有敏感信息。                                               |
+| 事件摘要与日报                      | 分析服务接收活动信息和相关会议内容。发送环境转写摘录需要另行授权，手动生成事件摘要时还可单独允许发送窗口标题。                             |
 
-密钥使用 Electron `safeStorage` 加密保存，渲染进程不接收密钥。**会议文件和备份本身不做整体加密**，应由你管理设备与文件访问权限。完整备份包含会议、媒体、历史和引用，不包含服务密钥及连接配置。
+服务密钥由 Electron `safeStorage` 加密保存。**会议文件和备份未整体加密。** 可导出 Markdown 或 SRT，也可以用完整备份迁移会议库。备份包含媒体、历史版本和「最近删除」中的会议，不含服务密钥及连接配置。移到「最近删除」不会释放磁盘空间。
 
-默认会议库位于 Windows 的 `%APPDATA%/meeting-recorder/library`，macOS 的 `~/Library/Application Support/meeting-recorder/library`。开发和测试可用 `MEETING_DATA_DIR` 指定独立目录。
+说话人编号只表示声音分组。模型可能误解原话，即使引用准确，重要结论也请回听核对。应用面向个人使用，暂不支持多人协作或云端同步。
 
 ## 从源码运行
 
-需要 **Node.js 24** 和 npm。Windows 本地转写的构建还需要 **Python 3.12**。
+需要 **Node.js 24** 和 npm。在 Windows 上构建本地转写运行环境还需要 **Python 3.12**。
 
 ```sh
 git clone https://github.com/ldy5413/meeting-recorder.git
@@ -115,22 +77,12 @@ cd meeting-recorder
 npm ci
 ```
 
-Windows 首次开发时，准备独立转写程序和 FFmpeg；修改 Python 推理代码后也需重跑：
+Windows 首次运行前或修改 Python 推理代码后，执行 `npm run prepare:local-asr` 准备转写程序和 FFmpeg。然后用 `npm run dev` 启动 Electron。开发和测试可用 `MEETING_DATA_DIR` 指定独立数据目录。
 
-```powershell
-npm run prepare:local-asr
-```
-
-启动实际 Electron 桌面应用：
-
-```sh
-npm run dev
-```
-
-macOS 使用[可选外部转录服务](docs/transcription.md)；开发环境的媒体处理需自行提供 FFmpeg / FFprobe。Windows 上也可在设置中切换到外部服务。
+**macOS 14.2+（Apple Silicon）** 使用[外部转录服务](docs/transcription.md)，需自行提供 FFmpeg 和 FFprobe。ARM64 DMG 仅在 [GitLab Releases](https://gitlab.lingduyu.top/ldy/meeting-recorder/-/releases) 提供，需要上游访问权限。应用使用临时签名，未经 Apple 公证，录屏适配与完整实机验收尚未完成。Linux 桌面端尚未验收。
 
 <details>
-<summary><strong>检查与打包命令</strong></summary>
+<summary>检查与打包命令</summary>
 
 ```sh
 npm run format:check
@@ -141,7 +93,7 @@ npm run test:e2e
 ```
 
 ```powershell
-# Windows x64 安装包；输出在 release/
+# Windows x64 安装包，输出在 release/
 npm run dist:win -- --publish never
 ```
 
@@ -150,34 +102,18 @@ npm run dist:win -- --publish never
 npm run dist:mac -- --publish never
 ```
 
-Python 服务检查、GitLab CI 和测试依赖见[开发说明](docs/development.md)。安装包尚不承诺签名或公证。
-
 </details>
 
-## 使用边界
+## 文档与贡献
 
-- 转写、说话人分组与模型分析都可能出错。匿名说话人编号不能证明身份，引用校验也不能保证语义正确；重要结论应回听核对。
-- 正式待办和决策需要人工确认。系统不会仅凭模型建议自动更新项目记录。
-- 「最近删除」允许恢复会议，仍保留媒体并计入完整备份，不会释放磁盘空间。
-- 本项目面向个人使用，尚无多人协作、云端同步或实时同传能力。
+- [使用指南](docs/usage.md) · [项目记忆](docs/usage.md#项目记忆) · [录屏与防忘停](docs/screen-recording.md) · [录像分析](docs/video-analysis.md)
+- [本地转写](docs/bundled-asr.md) · [模型对比](docs/lightweight-asr.md) · [自建转录服务](docs/transcription.md) · [说话人统一](docs/speaker-resolution.md)
+- [会议背景与模板](docs/context-and-templates.md) · [全场纪要](docs/meeting-minutes.md) · [开发说明](docs/development.md) · [贡献指南](CONTRIBUTING.md)
 
-## 文档与开发
-
-| 了解什么                     | 从这里开始                                                                        |
-| ---------------------------- | --------------------------------------------------------------------------------- |
-| 完整操作、语言、备份与可靠性 | [使用指南](docs/usage.md)                                                         |
-| 本地模型、下载与转写限制     | [Windows 本地转写](docs/bundled-asr.md) · [模型对比](docs/lightweight-asr.md)     |
-| 背景、模板与全场纪要         | [背景与模板](docs/context-and-templates.md) · [会议纪要](docs/meeting-minutes.md) |
-| 录像、关键画面与录屏         | [录像分析](docs/video-analysis.md) · [应用内录屏](docs/screen-recording.md)       |
-| 自建转录服务与说话人处理     | [转录部署](docs/transcription.md) · [说话人统一](docs/speaker-resolution.md)      |
-| 代码、CI 与贡献方式          | [开发说明](docs/development.md) · [贡献指南](CONTRIBUTING.md)                     |
-
-技术栈：**Electron · React · TypeScript · SQLite · Python · sherpa-onnx**。
-
-GitLab 是开发、合并和发布的上游，GitHub 接收审核后的源码快照，使用独立公共历史，Actions 停用。提交改进前请先阅读[贡献指南](CONTRIBUTING.md)。
+开发、合并和发布在 GitLab 完成。GitHub 使用独立的公共提交历史，分发审核后的源码快照、Windows 安装包和 SHA-256 校验文件。
 
 ## 许可证与致谢
 
 项目代码使用 [MIT License](LICENSE)。感谢 [Electron](https://github.com/electron/electron)、[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)、[Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR)、[SenseVoice](https://github.com/FunAudioLLM/SenseVoice)、[VibeVoice](https://github.com/microsoft/VibeVoice) 和 [FFmpeg](https://ffmpeg.org/)。
 
-第三方组件与模型各自遵循其许可证；具体来源、校验值及许可信息见[模型清单](shared/asr-models.json)和安装包中的第三方声明。
+第三方组件和模型各自遵循其许可证。来源、校验值及许可信息见[模型清单](shared/asr-models.json)和安装包中的第三方声明。

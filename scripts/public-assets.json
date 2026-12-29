@@ -1,6 +1,8 @@
 {
   "build/icon.icns": "c0447de2c9fe0f55db8d64a0dbbad655fbc576fed09adbddb42e9dab4fd7cf0b",
   "build/icon.ico": "4f1b64c057337f8bd7fca617eb0ea583a96e2fb7044d48e6ac3ea7296148be7c",
+  "docs/assets/project-memory-en.png": "0440e9159fe1520c520a1e1a612aed2a3505d7f6ae6ddcecd7658a822e130d60",
+  "docs/assets/project-memory-zh-CN.png": "58f09108c60213a221e692bacd12562c755ab639c039057e5d837629c31d0f50",
   "docs/design-review/ask.png": "5c6cbede0f85c33d66936693fd477eb7251b594a9f2dda09addab19c59936692",
   "docs/design-review/backup.png": "a24c53964322409b1a11701691d92368101e369aefa5fdfeea24286893a4ff7a",
   "docs/design-review/compact.png": "6b41a8fd484b919d7ba2986d3d6e93b8b72ae329213515ae1a4a4dfc5ce6b424",
