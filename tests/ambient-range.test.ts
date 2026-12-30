@@ -159,6 +159,45 @@ test("preview cannot silently gain new media, and an empty or reversed range cre
   assert.deepEqual(store.all<Meeting>("meetings"), []);
 });
 
+test("concurrent candidate promotions archive one linked meeting and clean up the duplicate", async (t) => {
+  const { store, root, range, at, clip, second } = fixture(t);
+  clip(0, 0, 1, second.id);
+  const candidateId = randomUUID();
+  store.putAmbientCandidate({
+    id: candidateId,
+    sessionId: second.id,
+    status: "ended",
+    startedAt: at(100),
+    endedAt: at(900),
+    signals: ["call"],
+    meetingId: null,
+    confirmedAt: null,
+    bufferStart: null,
+    bufferEnd: null,
+  });
+  const { revision } = await ambientRange(store, root, range);
+  const create = () =>
+    createRangeMeeting(store, root, {
+      ...range,
+      candidateId,
+      revision,
+      title: "Call",
+      projectId: null,
+      includeFrames: false,
+    });
+  const results = await Promise.allSettled([create(), create()]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  const meetings = store.all<Meeting>("meetings");
+  assert.equal(meetings.length, 1);
+  const candidate = store.ambientCandidate(candidateId);
+  assert.equal(candidate.meetingId, meetings[0].id);
+  assert.equal(candidate.status, "promoted");
+  assert.equal(candidate.bufferStart, range.start);
+  assert.equal(candidate.bufferEnd, range.end);
+  assert.equal(meetings[0].ambientSource?.candidateId, candidateId);
+  assert.deepEqual(readdirSync(join(root, "audio")), [meetings[0].audio]);
+});
+
 test("failed save rolls back archive files and meeting rows", async (t) => {
   const { store, root, clip, frame, create } = fixture(t);
   clip(0, 0, 1);

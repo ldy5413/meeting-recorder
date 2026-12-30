@@ -5,9 +5,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
+import { wavHeader } from "../electron/audio";
 import { Store } from "../electron/store";
 import { Services } from "../electron/services";
 import { serviceKey } from "../electron/job-recovery";
+import { openAiRetry } from "../electron/asr-openai";
 import { contextOf } from "../shared/analysis";
 import { currentMinutes } from "../shared/minutes";
 import type { Job, Settings } from "../shared/types";
@@ -25,7 +27,10 @@ function fixture(t: TestContext) {
   meeting.status = "ready";
   meeting.context = { ...contextOf(), reportLanguage: "zh-CN" };
   store.put("meetings", meeting);
-  writeFileSync(join(dir, meeting.audio), "audio");
+  writeFileSync(
+    join(dir, meeting.audio),
+    Buffer.concat([wavHeader(32000, 16000), Buffer.alloc(32000)]),
+  );
   const segment = {
     id: randomUUID(),
     speaker: "s",
@@ -220,6 +225,106 @@ test("an outage during chapter layout preserves verified facts without calling t
   assert.equal(minutes.status, "failed");
   assert.match(minutes.error!, /503/);
   assert.equal(minutes.sourceAnalysisId, saved.analyses[0].id);
+});
+
+test("switching ASR paths blocks polling, retry and remote cancellation with the new key", async (t) => {
+  const f = fixture(t);
+  const remoteId = randomUUID();
+  const requests: string[] = [];
+  f.config.asrUrl = "http://localhost/a";
+  f.services.secret = () => "key-a";
+  t.mock.method(globalThis, "fetch", async (_url: URL, init: RequestInit) => {
+    requests.push(new Headers(init.headers).get("Authorization")!);
+    f.config.asrUrl = "http://localhost/b";
+    f.services.secret = () => "key-b";
+    return init.method === "POST"
+      ? Response.json({ id: remoteId })
+      : new Response("denied", { status: 401 });
+  });
+  const job = f.services.start(f.meeting.id, "transcribe");
+  await f.until();
+  const failed = f.store.get<Job>("jobs", job.id);
+  assert.equal(failed.remoteId, remoteId);
+  assert.deepEqual(requests, ["Bearer key-a"]);
+  assert.match(failed.error!, /请新建任务/);
+  assert.throws(() => f.services.retry(job.id), /请新建任务/);
+  await f.services.cancel(job.id);
+  const cancelled = f.store.get<Job>("jobs", job.id);
+  assert.equal(cancelled.status, "cancelled");
+  assert.match(cancelled.error!, /远程取消未确认/);
+  assert.deepEqual(requests, ["Bearer key-a"]);
+});
+
+test("retry accepts trailing slashes on the same ASR endpoint", async (t) => {
+  const f = fixture(t);
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    if (++calls === 1) return Response.json({ id: randomUUID() });
+    if (calls === 2) return new Response("denied", { status: 401 });
+    return Response.json({ status: "complete", segments: [f.segment] });
+  });
+  const job = f.services.start(f.meeting.id, "transcribe");
+  await f.until();
+  f.config.asrUrl += "/";
+  f.services.retry(job.id);
+  await f.until();
+  assert.equal(calls, 3);
+  assert.equal(f.store.get<Job>("jobs", job.id).status, "complete");
+});
+
+test("OpenAI ASR rechecks the service address after a busy response", async (t) => {
+  const f = fixture(t);
+  f.config.asrProtocol = "openai";
+  f.config.asrModel = "fixture";
+  const previous = openAiRetry.busy;
+  openAiRetry.busy = [1];
+  t.after(() => {
+    openAiRetry.busy = previous;
+  });
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    f.config.asrUrl = "http://localhost:9090";
+    return new Response("busy", { status: 429 });
+  });
+  const job = f.services.start(f.meeting.id, "transcribe");
+  await f.until();
+  assert.equal(calls, 1);
+  assert.match(f.store.get<Job>("jobs", job.id).error!, /请新建任务/);
+});
+
+test("OpenAI ASR with no usable segments preserves the corrected transcript", async (t) => {
+  const f = fixture(t);
+  f.config.asrProtocol = "openai";
+  f.config.asrModel = "fixture";
+  const saved = f.store.saveTranscript(f.meeting.id, 0, [f.segment], {});
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      segments: [
+        { start: 0, end: 1, text: "   " },
+        { start: 2, end: 1, text: "时间倒置" },
+      ],
+    }),
+  );
+  const job = f.services.start(f.meeting.id, "transcribe");
+  await f.until();
+  const failed = f.store.get<Job>("jobs", job.id);
+  assert.equal(failed.status, "failed");
+  assert.match(failed.error!, /未返回有效分段/);
+  const current = f.store.activeMeeting(f.meeting.id);
+  assert.equal(current.version, saved.version);
+  assert.deepEqual(current.segments, saved.segments);
+});
+
+test("local speaker repair ignores a previously selected OpenAI protocol", async (t) => {
+  const f = fixture(t);
+  f.config.asrProtocol = "openai";
+  f.config.asrMode = "local";
+  f.store.saveTranscript(f.meeting.id, 0, [f.segment], {});
+  const job = f.services.start(f.meeting.id, "speakers");
+  await f.until();
+  assert.equal(f.local(), 1);
+  assert.equal(f.store.get<Job>("jobs", job.id).status, "complete");
 });
 
 test("startup resumes only matching interrupted jobs and polls without uploading", async (t) => {

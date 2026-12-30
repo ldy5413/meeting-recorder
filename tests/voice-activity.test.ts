@@ -47,6 +47,28 @@ test("absent, partial and invalid input never count as silence", async () => {
   );
 });
 
+test("worklet flush failure reports an interrupted recording even if the writer closes", async () => {
+  const requests: unknown[] = [];
+  const recorder = new Recorder(
+    {
+      invoke: async (req) => {
+        requests.push(req);
+      },
+    } as Bridge,
+    () => {},
+    () => assert.fail(),
+  );
+  recorder.id = "synthetic";
+  recorder.node = { disconnect() {} } as AudioWorkletNode;
+  recorder.active = async () => {
+    throw new Error("timeout");
+  };
+  await assert.rejects(recorder.stop(), /timeout/);
+  assert.deepEqual(requests, [
+    { op: "record.stop", id: "synthetic", interrupted: true },
+  ]);
+});
+
 test("competing stop requests share the pending final audio write and one save", async () => {
   const operations: string[] = [];
   const recorder = new Recorder(

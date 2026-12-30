@@ -156,27 +156,42 @@ test("ambient recorder waits for the final chunk before stopping", async () => {
   (globalThis as any).MediaRecorder = FakeMediaRecorder;
   try {
     const operations: string[] = [];
+    const chunks: (string | undefined)[] = [];
     const bridge = {
-      invoke: async (request: { op: string }) => {
+      invoke: async (request: { op: string; vad?: string }) => {
         operations.push(request.op);
-        if (request.op === "ambient.audio.chunk")
+        if (request.op === "ambient.audio.chunk") {
+          chunks.push(request.vad);
           await new Promise((resolve) => setTimeout(resolve, 20));
+        }
       },
     } as any;
     const recorder = new AmbientRecorder(bridge);
     await recorder.start(randomUUID());
+    recorder["sample"](true);
+    await recorder["rotate"]();
+    recorder["sample"](true);
+    recorder["sample"](false);
+    await recorder["rotate"]();
+    recorder["sample"](false);
     await recorder.pause();
     assert.equal(released, 2);
     await recorder.resume();
     await recorder.stop();
     assert.equal(released, 4);
-    assert.deepEqual(operations, [
-      "ambient.audio.start",
-      "ambient.audio.chunk",
-      "ambient.audio.start",
-      "ambient.audio.chunk",
-      "ambient.audio.stop",
-    ]);
+    assert.deepEqual(chunks, ["speech", "speech", "silence", "unknown"]);
+    assert.deepEqual(
+      operations.filter((op) => op !== "ambient.audio.vad"),
+      [
+        "ambient.audio.start",
+        "ambient.audio.chunk",
+        "ambient.audio.chunk",
+        "ambient.audio.chunk",
+        "ambient.audio.start",
+        "ambient.audio.chunk",
+        "ambient.audio.stop",
+      ],
+    );
   } finally {
     Object.defineProperty(globalThis, "navigator", {
       configurable: true,

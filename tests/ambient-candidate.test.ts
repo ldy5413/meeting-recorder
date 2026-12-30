@@ -15,8 +15,10 @@ test("candidate starts from a call, enriches with speech, and ends when call end
 test("pause interrupts a candidate and resume does not silently restart it", () => {
   const tracker = new AmbientCandidateTracker();
   tracker.callStarted("2026-12-23T09:00:00.000Z");
+  tracker.speech("2026-12-23T09:00:05.000Z");
   tracker.interrupted("2026-12-23T09:00:20.000Z");
   assert.equal(tracker.candidate?.status, "interrupted");
+  assert.equal(tracker.candidate?.endedAt, "2026-12-23T09:00:20.000Z");
   tracker.callStarted("2026-12-23T09:01:00.000Z");
   assert.equal(tracker.candidate?.status, "candidate");
   assert.notEqual(tracker.candidate?.startedAt, "2026-12-23T09:00:00.000Z");

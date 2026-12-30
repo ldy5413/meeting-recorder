@@ -131,6 +131,21 @@ export async function createRangeMeeting(
       });
     }
     return store.transaction(() => {
+      // Recheck inside the transaction: media preparation can outlive another confirmation.
+      const candidate = request.candidateId
+        ? store.ambientCandidate(request.candidateId)
+        : undefined;
+      if (candidate) {
+        if (candidate.meetingId)
+          throw new Error("该候选已关联会议，请刷新后查看。");
+        if (
+          end <= candidate.startedAt ||
+          (candidate.status !== "candidate" &&
+            candidate.endedAt &&
+            start >= candidate.endedAt)
+        )
+          throw new Error("所选时段与会议候选不重叠。");
+      }
       const meeting = store.createMeeting(title, projectId, start);
       meeting.audio = `${meeting.id}.wav`;
       const destination = join(audioDir, meeting.audio);
@@ -164,6 +179,19 @@ export async function createRangeMeeting(
           offsetSeconds: offset(capturedAt),
         })),
       };
+      if (candidate) {
+        meeting.ambientSource.candidateId = candidate.id;
+        const now = new Date().toISOString();
+        store.putAmbientCandidate({
+          ...candidate,
+          status: "promoted",
+          meetingId: meeting.id,
+          confirmedAt: now,
+          endedAt: candidate.status === "candidate" ? now : candidate.endedAt,
+          bufferStart: start,
+          bufferEnd: end,
+        });
+      }
       store.put("meetings", meeting);
       return meeting;
     });

@@ -969,6 +969,7 @@ export class Services {
         )
     )
       throw new Error("此会议已有任务");
+    if (j.remoteId) this.checkAsrUrl(j);
     if (j.status === "cancelled") {
       j.remoteId = null;
       j.checkpoint = [];
@@ -1002,7 +1003,7 @@ export class Services {
       try {
         await fetch(endpoint(j.remoteUrl, `jobs/${j.remoteId}`), {
           method: "DELETE",
-          headers: this.asrHeaders(),
+          headers: this.asrHeaders(j),
           signal: AbortSignal.timeout(10000),
         });
       } catch {
@@ -1011,10 +1012,17 @@ export class Services {
       }
     }
   }
-  asrHeaders() {
-    return this.secret("asrKey")
-      ? { Authorization: `Bearer ${this.secret("asrKey")}` }
-      : { Authorization: "" };
+  private checkAsrUrl(j: Job) {
+    if (
+      !j.remoteUrl ||
+      endpoint(j.remoteUrl, "") !== endpoint(this.config().asrUrl, "")
+    )
+      throw new Error("转录服务地址已改变，请新建任务");
+  }
+  private asrHeaders(j: Job) {
+    this.checkAsrUrl(j);
+    const key = this.secret("asrKey");
+    return { Authorization: key ? `Bearer ${key}` : "" };
   }
   /** OpenAI 兼容协议：单次同步请求整场录音，映射 diarized_json 到应用分段。 */
   private async openAiTranscribe(
@@ -1053,7 +1061,6 @@ export class Services {
     const url = endpoint(j.remoteUrl, "v1/audio/transcriptions");
     const request = {
       method: "POST",
-      headers: this.asrHeaders(),
       body: form,
       dispatcher: asrDispatcher,
     };
@@ -1066,6 +1073,7 @@ export class Services {
           () =>
             fetch(url, {
               ...request,
+              headers: this.asrHeaders(j),
               signal: AbortSignal.any([
                 signal,
                 AbortSignal.timeout(OPENAI_ASR_TIMEOUT_MS),
@@ -1094,8 +1102,10 @@ export class Services {
           throw new Error(
             "转录服务未返回分段；纯文本格式不符合本应用要求，请确认服务支持 response_format=diarized_json",
           );
+        const segments = mapDiarizedSegments(diarized);
+        if (!segments.length) throw new Error("转录服务未返回有效分段");
         return {
-          segments: mapDiarizedSegments(diarized),
+          segments,
           raw: { protocol: "openai", response: diarized },
         };
       }
@@ -1303,7 +1313,7 @@ export class Services {
                 return await withConnectionRecovery(async () => {
                   const res = await fetch(url, {
                     ...init,
-                    headers: { ...this.asrHeaders(), ...init.headers },
+                    headers: { ...this.asrHeaders(j), ...init.headers },
                     signal: AbortSignal.any([
                       ctrl.signal,
                       AbortSignal.timeout(120000),

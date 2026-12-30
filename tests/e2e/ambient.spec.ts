@@ -10,6 +10,10 @@ import {
 test("idle, exclusion, lock and sleep release ambient inputs and respect manual pause", async () => {
   test.skip(process.platform !== "win32", "Ambient capture requires Windows");
   const root = mkdtempSync(join(tmpdir(), "meeting-ambient-e2e-"));
+  writeFileSync(
+    join(root, "settings.json"),
+    JSON.stringify({ uiLanguage: "zh-CN" }),
+  );
   const app = await electron.launch({
     args: ["."],
     env: { ...process.env, MEETING_DATA_DIR: root },
@@ -84,6 +88,7 @@ test("idle, exclusion, lock and sleep release ambient inputs and respect manual 
       writeFileSync(
         join(root, "settings.json"),
         JSON.stringify({
+          uiLanguage: "zh-CN",
           ambient: {
             ...ambientDefaults,
             enabled: true,
@@ -95,10 +100,21 @@ test("idle, exclusion, lock and sleep release ambient inputs and respect manual 
           },
         }),
       );
+    await page.getByRole("button", { name: "全天工作台" }).click();
+    await page.getByRole("button", { name: "开始采集", exact: true }).click();
+    await tracks(0);
+    await page.getByRole("button", { name: "允许并开始采集" }).click();
+    await status("recording");
     save();
-    await invoke("ambient.start");
     await status("recording");
     await tracks(2);
+    await app.evaluate(({ dialog }) => {
+      dialog.showSaveDialog = dialog.showOpenDialog = async () => {
+        throw new Error("Unexpected maintenance dialog");
+      };
+    });
+    for (const op of ["backup", "restore"])
+      await expect(invoke(op)).rejects.toThrow(/全天记录|all-day/i);
     await expect
       .poll(async () => (await invoke("ambient.summary")).screenshotCount)
       .toBe(1);
@@ -205,7 +221,65 @@ test("idle, exclusion, lock and sleep release ambient inputs and respect manual 
     await status("recording");
     await tracks(2);
     expect((await invoke("ambient.summary")).sessionId).toBe(first.sessionId);
-    await invoke("ambient.pause");
+    const click = (name: string) =>
+      page.getByRole("button", { name, exact: true }).click();
+    const prepare = async () => {
+      await click("＋ 新建会议");
+      await page
+        .getByPlaceholder("例如：产品周会 · 第 36 周")
+        .fill("切换录音测试");
+      await click("创建并准备录制");
+      await page.getByLabel("同时录制系统声音").uncheck();
+    };
+    await prepare();
+    await page.evaluate(() => {
+      const input = navigator.mediaDevices.getUserMedia;
+      navigator.mediaDevices.getUserMedia = async () => {
+        navigator.mediaDevices.getUserMedia = input;
+        throw new Error("模拟设备不可用");
+      };
+    });
+    await click("● 开始录音");
+    await expect(page.getByText("模拟设备不可用")).toBeVisible();
+    await status("recording");
+    await tracks(2);
+    await click("测试音量");
+    await expect(page.getByText("结束预览")).toBeVisible();
+    await tracks(1);
+    await status("paused");
+    await click("结束预览");
+    await status("recording");
+    await tracks(2);
+    // The simulated display has an audio track only. Reaching this error means
+    // screen.select succeeded, and preview failure must return the devices.
+    const mode = page.getByRole("combobox", { name: "录制内容" });
+    await mode.selectOption("screen");
+    await click("显示器 · Sample");
+    await click("预览画面");
+    await expect(page.getByText("未获得所选画面，请重新选择")).toBeVisible();
+    await status("recording");
+    await tracks(2);
+    await mode.selectOption("audio");
+    await click("● 开始录音");
+    await expect(page.locator(".record-banner")).toContainText("正在录音");
+    await tracks(1);
+    await invoke("ambient.resume");
+    await status("paused");
+    await click("全天工作台");
+    await expect(page.locator(".day-status")).toContainText(
+      "会议结束后自动恢复",
+    );
+    await click("■ 结束并保存");
+    await status("recording");
+    await tracks(2);
+    expect((await invoke("ambient.summary")).sessionId).toBe(first.sessionId);
+    await click("暂停采集");
+    await tracks(0);
+    await prepare();
+    await click("● 开始录音");
+    await click("■ 结束并保存");
+    await expect(page.locator(".record-banner")).toHaveCount(0);
+    await status("paused");
     await tracks(0);
     await event("suspend");
     await status("off");

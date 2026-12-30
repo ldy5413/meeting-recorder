@@ -15,6 +15,41 @@ select,
 textarea {
   font: inherit;
 }
+:where(input, select, textarea):enabled:hover {
+  border-color: var(--muted);
+}
+:is(
+  input:not([type="checkbox"], [type="radio"]),
+  select,
+  textarea
+):focus-visible {
+  border-color: var(--primary);
+  outline: 3px solid color-mix(in srgb, var(--primary) 16%, transparent);
+  outline-offset: 0;
+}
+:where(
+  time,
+  meter,
+  input[type="date"],
+  input[type="datetime-local"],
+  .record-banner
+) {
+  font-variant-numeric: tabular-nums;
+}
+:where(.page-scroll, .modal, .day-agenda) {
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  scroll-padding-block: 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
 button {
   min-width: 44px;
   min-height: 44px;
@@ -177,6 +212,30 @@ summary:focus-visible,
     padding-top: 10px;
   }
 }
+@media (max-height: 730px) {
+  .sidebar {
+    gap: 9px;
+    padding-block: 12px;
+  }
+  .sidebar .nav-item {
+    min-height: 36px;
+    padding-block: 5px;
+  }
+  .sidebar .nav-label {
+    margin-bottom: 2px;
+  }
+  .sidebar .profile {
+    margin-top: 4px;
+    padding-top: 8px;
+  }
+  .sidebar .project-nav {
+    min-height: 104px;
+    padding-top: 8px;
+  }
+  .page-scroll .page-heading {
+    padding-block: 20px 16px;
+  }
+}
 .project-nav .nav-item:focus-visible {
   outline-offset: -2px;
 }
@@ -200,6 +259,18 @@ summary:focus-visible,
 .page-scroll {
   min-width: 0;
   position: relative;
+}
+.page-heading {
+  flex-wrap: wrap;
+  row-gap: 14px;
+}
+.page-heading h1 {
+  line-height: 1.24;
+  overflow-wrap: anywhere;
+}
+.page-heading p {
+  margin-bottom: 0;
+  line-height: 1.6;
 }
 .heading-actions > button {
   font-size: 13px;
@@ -889,10 +960,34 @@ pre {
   border: 0;
   background: transparent;
 }
+.candidate-notice {
+  justify-content: flex-start;
+  background: var(--accent-soft);
+  padding-block: 5px;
+  font-size: 13px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.candidate-notice span {
+  margin-right: auto;
+}
+.candidate-notice button {
+  min-height: 36px;
+  padding: 5px 10px;
+}
+.candidate-notice button:first-of-type {
+  color: var(--accent);
+  font-weight: 600;
+}
+.candidate-notice button:hover {
+  background: var(--surface);
+}
 .ambient-workspace {
   --local: #257de0;
   --call: #f47230;
-  --changes: #00b894;
+  --meeting: #00b894;
+  --candidate: #6a4ce2;
+  --changes: #f2a600;
   container-type: inline-size;
   font-variant-numeric: tabular-nums;
   padding-bottom: 64px;
@@ -900,7 +995,15 @@ pre {
 [data-theme="night"] .ambient-workspace {
   --local: #338ced;
   --call: #e76624;
-  --changes: #00a888;
+  --meeting: #00a888;
+  --candidate: #9887ef;
+  --changes: #d28e05;
+}
+[data-tone="meeting"] {
+  --tone: var(--meeting);
+}
+[data-tone="candidate"] {
+  --tone: var(--candidate);
 }
 [data-tone="local"] {
   --tone: var(--local);
@@ -925,6 +1028,24 @@ pre {
 }
 .day-status {
   font-size: 13px;
+  color: var(--muted);
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--fg-soft);
+}
+.day-status[data-live="true"],
+.capture-consent.day-panel {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--primary) 7%, var(--surface));
+}
+.day-status[data-live="true"] .icon {
+  color: var(--primary);
+}
+.capture-consent {
+  margin-bottom: 16px;
+}
+.capture-consent p {
+  margin: 0 0 12px;
 }
 .day-panel,
 .day-detail,
@@ -1011,6 +1132,21 @@ dialog.modal.range-dialog {
 }
 .range-grid > * {
   min-width: 0;
+  margin-bottom: 0;
+}
+.range-extensions label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+}
+.range-grid.range-extensions select {
+  margin: 0;
+  min-height: 36px;
+  padding-block: 6px;
+}
+.range-dialog .range-grid label {
+  font-size: 13px;
 }
 .range-track {
   position: relative;
@@ -1061,10 +1197,41 @@ dialog.modal.range-dialog {
 }
 .day-scale {
   position: relative;
-  margin: 34px 17px 15px;
-  height: 22px;
-  background: var(--fg-soft);
-  border-radius: 5px;
+  --lane-label: 76px;
+  margin: 40px 17px 14px var(--lane-label);
+  background: repeating-linear-gradient(
+    transparent 0 2px,
+    var(--fg-soft) 2px 28px,
+    transparent 28px 30px
+  );
+}
+.day-scale:lang(en) {
+  --lane-label: 136px;
+}
+.day-lane {
+  position: absolute;
+  left: calc(-1 * var(--lane-label));
+  line-height: 30px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.day-scale button:is(:hover, :focus-visible)::after {
+  content: attr(aria-label);
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 7px);
+  width: max-content;
+  max-width: min(320px, 42cqw);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--fg);
+  color: var(--surface);
+  font-size: 12px;
+  border-radius: 7px;
+  padding: 6px 10px;
+  pointer-events: none;
+  box-shadow: var(--shadow);
 }
 .day-scale time {
   position: absolute;
@@ -1076,12 +1243,37 @@ dialog.modal.range-dialog {
 .day-scale button {
   position: absolute;
   padding: 0;
-  height: 22px;
-  min-width: 4px;
+  height: 30px;
+  min-width: 5px;
   min-height: 0;
   background: var(--tone);
-  border: 1px solid var(--surface);
-  border-radius: 4px;
+  border: solid var(--surface);
+  border-width: 3px 1px;
+  border-radius: 6px;
+}
+.day-scale button[data-tone="candidate"] {
+  background: color-mix(in srgb, var(--tone) 17%, var(--surface));
+  box-shadow: inset 0 0 0 1.5px var(--tone);
+}
+.day-candidate-action {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-weight: 600;
+}
+.day-scale button[data-align="right"]::after {
+  left: auto;
+  right: 0;
+}
+@media (forced-colors: active) {
+  .day-scale button {
+    border: 1px solid ButtonText;
+  }
+  .day-scale button[data-tone="candidate"] {
+    border-style: dashed;
+  }
 }
 .day-scale button[data-tone="rest"] {
   background: repeating-linear-gradient(
@@ -1094,6 +1286,9 @@ dialog.modal.range-dialog {
   outline: 2px solid var(--fg);
   outline-offset: 1px;
   z-index: 1;
+}
+.day-scale button:is(:hover, :focus-visible) {
+  z-index: 2;
 }
 .day-legend {
   gap: 8px 18px;
@@ -1130,7 +1325,7 @@ dialog.modal.range-dialog {
 }
 .day-event {
   display: grid;
-  grid-template-columns: 52px minmax(0, 1fr);
+  grid-template-columns: 64px minmax(0, 1fr);
   align-items: stretch;
   padding: 0;
   background: transparent;
@@ -1221,7 +1416,7 @@ dialog.modal.range-dialog {
   display: grid;
   align-content: center;
   gap: 2px;
-  width: 58px;
+  width: 68px;
   flex-shrink: 0;
   font-size: 13px;
   font-weight: 600;
@@ -1327,7 +1522,8 @@ dialog.modal.range-dialog {
 .day-empty .icon {
   width: 32px;
   height: 32px;
-  margin-bottom: 10px;
+  margin: 0 auto 10px;
+  color: var(--muted);
 }
 @container (max-width: 745px) {
   .day-layout {

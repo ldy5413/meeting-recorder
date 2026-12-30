@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ActivityEvent } from "../shared/ambient-events";
 import type { Request, State, Meeting } from "../shared/types";
+import { ambientDefaults } from "../shared/ambient";
 import type {
   AmbientTimelineData,
   AmbientTimelineBlock,
@@ -14,7 +15,7 @@ import {
 } from "../shared/ambient-calendar";
 import type { MessageKey } from "../shared/messages";
 import { Icon, PageHeading } from "./AppShell";
-import { AmbientRangeDialog } from "./AmbientRangeDialog";
+import { AmbientRangeDialog, candidateRange } from "./AmbientRangeDialog";
 import { t, useUiLanguage, localizeMessage } from "./i18n";
 
 type Run = (request: Request) => Promise<any>;
@@ -22,7 +23,7 @@ const labels: Record<ActivityKind, MessageKey> = {
   active: "本机操作",
   quiet: "本机无近期输入",
   call: "通话",
-  pause: "手动暂停",
+  pause: "采集暂停",
   excluded: "已排除",
   idle: "空闲",
   locked: "锁屏",
@@ -62,7 +63,8 @@ const sections = {
 } as const;
 const fields = Object.keys(sections) as (keyof typeof sections)[];
 const day = (value: Date) => value.toLocaleDateString("sv-SE");
-const time = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
+const time = (ms: number, seconds = false) =>
+  new Date(ms).toTimeString().slice(0, seconds ? 8 : 5);
 function shift(date: string, n: number) {
   const d = new Date(`${date}T12:00:00`);
   d.setDate(d.getDate() + n);
@@ -77,9 +79,19 @@ function duration(ms: number) {
     : t("{p0} 小时 {p1} 分钟", { p0: Math.floor(m / 60), p1: m % 60 });
 }
 function period(a: Activity) {
-  return time(a.start) + (a.end > a.start ? ` – ${time(a.end)}` : "");
+  const seconds = a.end - a.start < 60000;
+  return (
+    time(a.start, seconds) +
+    (a.end > a.start ? ` – ${time(a.end, seconds)}` : "")
+  );
 }
 function title(a: Activity) {
+  if (a.kind === "pause")
+    return t(
+      a.evidence[0].event?.detail === "meeting"
+        ? "会议录制期间暂停采集"
+        : "手动暂停",
+    );
   if (a.kind === "meeting") return a.title!;
   if (a.kind === "call") return t("检测到双向通话");
   if (a.kind !== "active") return t(labels[a.kind]);
@@ -108,7 +120,8 @@ function title(a: Activity) {
 }
 function tone(kind: ActivityKind) {
   if (kind === "active") return "local";
-  if (["meeting", "call", "candidate"].includes(kind)) return "call";
+  if (kind === "meeting" || kind === "call" || kind === "candidate")
+    return kind;
   return kind === "changed" ? "changes" : "rest";
 }
 const eventLabels: Record<ActivityEvent["category"], MessageKey> = {
@@ -168,8 +181,8 @@ function EventCard({
       onClick={open}
     >
       <time>
-        {time(start)}
-        {end > start && <small>{time(end)}</small>}
+        {time(start, end - start < 60000)}
+        {end > start && <small>{time(end, end - start < 60000)}</small>}
       </time>
       <span className="day-event-body">
         <span className="day-row">
@@ -339,7 +352,9 @@ function ActivityDetails({
   run,
   refresh,
   openMeeting,
+  createFromCandidate,
 }: {
+  createFromCandidate: () => void;
   activity: Activity;
   state: State;
   run: Run;
@@ -380,6 +395,11 @@ function ActivityDetails({
                     })
                   : block.event?.detail || ""}
       </p>
+      {block.candidate && !block.meetingId && (
+        <button className="primary" onClick={createFromCandidate}>
+          {t("从候选补建会议")}
+        </button>
+      )}
       {meeting && (
         <button onClick={() => openMeeting(meeting)}>
           {t("打开关联会议")}
@@ -463,7 +483,13 @@ export function AmbientWorkspace({
   }, [date, today, refreshKey, status]);
   const events = data?.events ?? [];
   const [opened, setOpened] = useState<string>();
-  const [range, setRange] = useState<{ from: number; to: number }>();
+  const [range, setRange] = useState<{
+    from: number;
+    to: number;
+    candidateId?: string;
+    ongoing?: boolean;
+  }>();
+  const [authorizing, setAuthorizing] = useState(false);
   const position = useRef<{ id: string; top: number } | null>(null);
   const event = opened
     ? events.find((e) => e.activityIds.includes(opened))
@@ -496,7 +522,27 @@ export function AmbientWorkspace({
   const ready = state.settings.consent && !!state.settings.model.trim();
   const available = ready && events.some((e) => e.canSummarize);
   const pending = events.some((e) => e.canSummarize && !e.summary);
-  const prefs = state.settings.ambient;
+  const prefs = state.settings.ambient ?? ambientDefaults;
+  const meetingActive = state.ambient?.meetingActive;
+  const capturing = !!state.ambient?.sessionId;
+  const startCapture = async () => {
+    setOperation("ambient.start");
+    try {
+      if (!prefs.enabled || !prefs.consent) {
+        await run({
+          op: "settings.save",
+          settings: {
+            ...state.settings,
+            ambient: { ...prefs, enabled: true, consent: true },
+          },
+        });
+      }
+      setAuthorizing(false);
+      await run({ op: "ambient.start" });
+    } finally {
+      setOperation(undefined);
+    }
+  };
   const current =
     activities.find((a) => a.id === selected) ?? activities.at(-1);
   useEffect(() => {
@@ -512,7 +558,22 @@ export function AmbientWorkspace({
   const steps = Math.min(6, Math.ceil((to - from) / 300_000));
   const lane = (a: Activity) =>
     a.kind === "meeting" || a.kind === "candidate" ? a.kind : "activity";
-  const lanes = [...new Set(activities.map(lane))];
+  const lanes = (["activity", "meeting", "candidate"] as const).filter((key) =>
+    activities.some((a) => lane(a) === key),
+  );
+  const useCandidate = (a: Activity) => {
+    const candidate = a.evidence[0].candidate;
+    if (!candidate) return;
+    if (candidate.meetingId) {
+      const linked = state.meetings.find(
+        (m) => m.id === candidate.meetingId && !m.deletedAt,
+      );
+      if (linked) openMeeting(linked);
+      else setError(t("该候选已关联会议，请刷新后查看。"));
+      return;
+    }
+    setRange(candidateRange(candidate));
+  };
   const pick = (id: string) => {
     setSelected(id);
     document
@@ -541,25 +602,44 @@ export function AmbientWorkspace({
         title={t("全天工作台")}
         description={t("本地整理 · 每 30 秒更新")}
       >
-        <span className="day-status" role="status">
+        <span
+          className="day-status"
+          role="status"
+          data-live={status === "recording"}
+        >
           <Icon name={status === "recording" ? "wave" : "clock"} />
-          {t(statuses[status])}
+          {t(
+            state.ambient?.resumeAfterMeeting
+              ? "会议结束后自动恢复"
+              : meetingActive && !capturing
+                ? "会议录制中"
+                : statuses[status],
+          )}
         </span>
-        {state.ambient?.sessionId && (
+        {!meetingActive && (
           <button
-            disabled={busy || status === "stopping"}
-            onClick={() =>
-              change({
-                op: status === "paused" ? "ambient.resume" : "ambient.pause",
-              })
-            }
+            className={capturing && status !== "paused" ? undefined : "primary"}
+            disabled={busy || status === "stopping" || authorizing}
+            onClick={() => {
+              if (capturing)
+                change({
+                  op: status === "paused" ? "ambient.resume" : "ambient.pause",
+                });
+              else if (!prefs.enabled || !prefs.consent) setAuthorizing(true);
+              else void startCapture().catch(() => {});
+            }}
           >
-            {t(status === "paused" ? "恢复记录" : "暂停记录")}
+            {t(
+              !capturing
+                ? "开始采集"
+                : status === "paused"
+                  ? "恢复采集"
+                  : "暂停采集",
+            )}
           </button>
         )}
         <button onClick={settings}>{t("采集设置")}</button>
         <button
-          className="primary"
           disabled={busy || !data?.overview.audioClipCount}
           onClick={() => {
             const audio = data!.blocks.filter((b) => b.audio);
@@ -583,6 +663,35 @@ export function AmbientWorkspace({
         />
       )}
       <div className="ambient-workspace content-container">
+        {authorizing && !capturing && !meetingActive && (
+          <section className="day-panel capture-consent" aria-live="polite">
+            <p>
+              {t(
+                "开启后会保存麦克风、系统声音和所有显示器的截图，保留 {p0} 天。工作日程内会自动开始采集（{p1} – {p2}）。",
+                {
+                  p0: prefs.retentionDays,
+                  p1: prefs.workStart,
+                  p2: prefs.workEnd,
+                },
+              )}
+            </p>
+            <div className="day-row">
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() => void startCapture().catch(() => {})}
+              >
+                {t("允许并开始采集")}
+              </button>
+              <button disabled={busy} onClick={() => setAuthorizing(false)}>
+                {t("取消")}
+              </button>
+            </div>
+          </section>
+        )}
+        {state.ambient?.lastError && (
+          <p role="alert">{localizeMessage(state.ambient.lastError)}</p>
+        )}
         <div className="day-panel">
           <div className="day-row day-bar">
             <button
@@ -648,28 +757,56 @@ export function AmbientWorkspace({
               <div
                 className="day-scale"
                 aria-label={t("全天时间线")}
-                style={{ height: 22 * lanes.length }}
+                style={{ height: 30 * lanes.length }}
               >
+                {lanes.map((key, index) => (
+                  <span
+                    className="day-lane"
+                    key={key}
+                    style={{ top: index * 30 }}
+                  >
+                    {t(key === "activity" ? "活动日历" : labels[key])}
+                  </span>
+                ))}
                 {Array.from({ length: steps + 1 }, (_, i) => (
                   <time key={i} style={{ left: `${(i / steps) * 100}%` }}>
-                    {time(from + (i / steps) * (to - from))}
+                    {time(from + (i / steps) * (to - from), to - from < 60000)}
                   </time>
                 ))}
-                {activities.map((a) => (
-                  <button
-                    key={a.id}
-                    data-tone={tone(a.kind)}
-                    title={`${period(a)} · ${title(a)}`}
-                    aria-label={`${period(a)} · ${title(a)}`}
-                    aria-pressed={a === current}
-                    onClick={() => pick(a.id)}
-                    style={{
-                      top: 22 * lanes.indexOf(lane(a)),
-                      left: `${(100 * (a.start - from)) / (to - from)}%`,
-                      width: `${(100 * (a.end - a.start)) / (to - from)}%`,
-                    }}
-                  />
-                ))}
+                {activities.map((a) => {
+                  const candidate = a.kind === "candidate";
+                  const action = candidate
+                    ? t(
+                        a.evidence[0].meetingId
+                          ? "打开关联会议"
+                          : "从候选补建会议",
+                      )
+                    : title(a);
+                  const label = `${period(a)} · ${action}`;
+                  const top = 30 * lanes.indexOf(lane(a));
+                  const left = (100 * (a.start - from)) / (to - from);
+                  const width = (100 * (a.end - a.start)) / (to - from);
+                  return (
+                    <button
+                      key={a.id}
+                      data-tone={tone(a.kind)}
+                      aria-label={label}
+                      aria-pressed={candidate ? undefined : a === current}
+                      data-align={left + width / 2 > 50 ? "right" : "left"}
+                      onClick={() => {
+                        if (candidate) {
+                          setSelected(a.id);
+                          useCandidate(a);
+                        } else pick(a.id);
+                      }}
+                      style={{ top, left: `${left}%`, width: `${width}%` }}
+                    >
+                      {candidate && (
+                        <span className="day-candidate-action">{action} ›</span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
               <div className="day-row day-legend">
                 {[...new Set(activities.map((a) => a.kind))].map((kind) => {
@@ -777,8 +914,10 @@ export function AmbientWorkspace({
                     onClick={() => setSelected(a.id)}
                   >
                     <time>
-                      {time(a.start)}
-                      {a.end > a.start && <small>{time(a.end)}</small>}
+                      {time(a.start, a.end - a.start < 60000)}
+                      {a.end > a.start && (
+                        <small>{time(a.end, a.end - a.start < 60000)}</small>
+                      )}
                     </time>
                     <span className="day-copy">
                       <strong>{title(a)}</strong>
@@ -812,6 +951,7 @@ export function AmbientWorkspace({
             <ActivityDetails
               key={current.id}
               activity={current}
+              createFromCandidate={() => useCandidate(current)}
               state={state}
               run={run}
               refresh={refresh}

@@ -52,7 +52,7 @@ export class AmbientCandidateTracker {
   interrupted(at: string) {
     if (!this.current || !["candidate", "ended"].includes(this.current.status))
       return;
-    this.current.endedAt ??= at;
+    if (this.current.status === "candidate") this.current.endedAt = at;
     this.current.status = "interrupted";
   }
 
@@ -63,12 +63,12 @@ export class AmbientCandidateTracker {
     this.current.status = "ignored";
   }
 
-  confirm(at: string, bufferStart: string, meetingId: string) {
+  confirm(at: string, bufferStart: string, meetingId: string, bufferEnd = at) {
     if (!this.current || !["candidate", "ended"].includes(this.current.status))
       return;
     this.current.confirmedAt = at;
     this.current.bufferStart = bufferStart;
-    this.current.bufferEnd = at;
+    this.current.bufferEnd = bufferEnd;
     this.current.meetingId = meetingId;
     this.current.status = "confirmed";
   }

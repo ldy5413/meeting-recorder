@@ -36,6 +36,7 @@ import type {
 } from "../shared/types";
 import { useRecording } from "./useRecording";
 import { useAmbientRecording } from "./useAmbientRecording";
+import { AmbientRangeDialog, candidateRange } from "./AmbientRangeDialog";
 import { RecordingSettings } from "./RecordingSettings";
 import { AmbientSettingsPanel } from "./AmbientSettings";
 const AmbientWorkspace = lazy(() =>
@@ -68,6 +69,7 @@ import { jobFailureHint, meetingStatus, visibleJobs } from "./meeting-model";
 import { readPreferences, savePreferences } from "./reading-preferences";
 import "./design-system.css";
 import "./style.css";
+import "./settings.css";
 declare global {
   interface Window {
     meeting: Bridge;
@@ -192,6 +194,8 @@ function App() {
   const [citation, setCitation] = useState<ResolvedCitation | null>(null);
   const [proposal, setProposal] = useState<ProposalSelection | null>(null);
   const [settingsTab, setSettingsTab] = useState("services");
+  const [candidateDialog, setCandidateDialog] =
+    useState<ReturnType<typeof candidateRange>>();
   const [readingPreferences, setReadingPreferences] = useState(readPreferences);
   const { comfortable, defaultEvidence } = readingPreferences;
   const updateReadingPreferences = (
@@ -303,8 +307,15 @@ function App() {
     );
     return () => clearInterval(timer);
   }, []);
-  useAmbientRecording(api, setError);
-  const recording = useRecording(api, state, refresh, setError, setNotice);
+  const setMeetingActive = useAmbientRecording(api, setError);
+  const recording = useRecording(
+    api,
+    state,
+    refresh,
+    setError,
+    setNotice,
+    setMeetingActive,
+  );
   const {
     recordState,
     recordTransition,
@@ -612,16 +623,54 @@ function App() {
               <button onClick={() => setError("")}>×</button>
             </div>
           )}
+          {candidateDialog && (
+            <AmbientRangeDialog
+              {...candidateDialog}
+              entireEvent
+              state={activeState}
+              run={run}
+              close={() => setCandidateDialog(undefined)}
+              openMeeting={(m) => {
+                setCandidateDialog(undefined);
+                openMeeting(m);
+              }}
+            />
+          )}
           {activeState.ambientCandidate &&
             ["candidate", "ended"].includes(
               activeState.ambientCandidate.status,
             ) &&
             page !== "settings" && (
-              <div role="alert" className="alert">
-                {t("可能进入会议")} · {t("检测信号")}：
-                {activeState.ambientCandidate.signals.join(", ")}
-                <button onClick={() => navigate("settings")}>
-                  {t("确认并创建会议")}
+              <div role="alert" className="alert candidate-notice">
+                <Icon name="wave" />
+                <span>
+                  {t("会议候选 · {p0} – {p1}", {
+                    p0: new Date(
+                      activeState.ambientCandidate.startedAt,
+                    ).toLocaleString(uiLocale(), {
+                      month: "short",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      second: "2-digit",
+                    }),
+                    p1:
+                      activeState.ambientCandidate.status === "ended" &&
+                      activeState.ambientCandidate.endedAt
+                        ? new Date(
+                            activeState.ambientCandidate.endedAt,
+                          ).toLocaleTimeString(uiLocale())
+                        : t("进行中"),
+                  })}
+                </span>
+                <button
+                  onClick={() =>
+                    setCandidateDialog(
+                      candidateRange(activeState.ambientCandidate!),
+                    )
+                  }
+                >
+                  {t("从候选补建会议")}
                 </button>
                 <button
                   onClick={() =>
@@ -2611,15 +2660,29 @@ function SettingsPanel({
   const [asrProtocol, setAsrProtocol] = useState(
     state.settings.asrProtocol ?? "jobs",
   );
+
+  const [testing, setTesting] = useState(false);
+  async function testConnection(op: "settings.test" | "settings.testVision") {
+    setTesting(true);
+    setMessage(t("正在测试连接…"));
+    try {
+      setMessage(await run({ op }));
+    } catch (error) {
+      setMessage((error as Error).message);
+    } finally {
+      setTesting(false);
+    }
+  }
   return (
     <>
       {section === "services" && (
-        <>
+        <div className="service-settings">
           <h2>{t("服务与权限")}</h2>
           <p className="muted">
             {t("录音、校对记录和分析保存在本机。密钥通过系统凭据加密保存。")}
           </p>
           <form
+            onChange={() => setMessage("")}
             onSubmit={(e) => {
               e.preventDefault();
               const settingsForm = e.currentTarget;
@@ -2664,34 +2727,31 @@ function SettingsPanel({
                 .catch((e) => setMessage(e.message));
             }}
           >
-            <section className="settings-section">
-              <h3>{t("转录服务")}</h3>
-              <p className="muted">
-                {t("本地转写无需单独启动服务，录音保留在本机。")}
-              </p>
-              <label>
-                {t("转写方式")}
-                <select
-                  aria-label={t("转写方式")}
-                  value={asrMode}
-                  onChange={(e) =>
-                    setAsrMode(e.target.value as "local" | "remote")
-                  }
-                >
-                  <option value="local">{t("内置本地转写")}</option>
-                  <option value="remote">{t("外部转写服务")}</option>
-                </select>
-              </label>
+            <section className="service-group">
+              <div className="service-heading">
+                <h3>
+                  <Icon name="wave" />
+                  {t("录音转写")}
+                </h3>
+                <label>
+                  {t("转写方式")}
+                  <select
+                    aria-label={t("转写方式")}
+                    value={asrMode}
+                    onChange={(e) =>
+                      setAsrMode(e.target.value as "local" | "remote")
+                    }
+                  >
+                    <option value="local">{t("内置本地转写")}</option>
+                    <option value="remote">{t("外部转写服务")}</option>
+                  </select>
+                </label>
+              </div>
               {asrMode === "local" ? (
                 <>
                   <p className="muted">
                     {t(
-                      "中文使用 Qwen3，英文使用 SenseVoice。请在会议中选择转写语言；纪要和问答仍使用下方分析服务。",
-                    )}
-                  </p>
-                  <p className="muted">
-                    {t(
-                      "模型按语言下载一次，升级后继续使用。首次转写会自动下载，也可在此提前下载；下载不发送录音，完成后可离线转写。",
+                      "在会议中选择语言。首次转写会自动下载对应模型，之后可离线使用，录音留在本机。",
                     )}
                   </p>
                   <div className="asr-models">
@@ -2777,29 +2837,20 @@ function SettingsPanel({
                 </>
               ) : (
                 <>
-                  <label>
-                    {t("远程协议")}
-                    <select
-                      aria-label={t("远程协议")}
-                      value={asrProtocol}
-                      onChange={(e) =>
-                        setAsrProtocol(e.target.value as "openai" | "jobs")
-                      }
-                    >
-                      <option value="openai">{t("OpenAI 兼容")}</option>
-                      <option value="jobs">{t("任务协议（旧版）")}</option>
-                    </select>
-                    <small>
-                      {asrProtocol === "openai"
-                        ? t(
-                            "整场录音在本机转换为 16 kHz 单声道 FLAC 后上传至 /v1/audio/transcriptions。服务须支持 FLAC 和 diarized_json；不支持单独修复说话人。",
-                          )
-                        : t(
-                            "转录需要单独运行转录服务。本机地址仅在该服务已启动时可用；安装桌面应用不会自动启动服务。",
-                          )}
-                    </small>
-                  </label>
-                  <div className="settings-grid">
+                  <div className="service-fields">
+                    <label>
+                      {t("远程协议")}
+                      <select
+                        aria-label={t("远程协议")}
+                        value={asrProtocol}
+                        onChange={(e) =>
+                          setAsrProtocol(e.target.value as "openai" | "jobs")
+                        }
+                      >
+                        <option value="openai">{t("OpenAI 兼容")}</option>
+                        <option value="jobs">{t("任务协议（旧版）")}</option>
+                      </select>
+                    </label>
                     <label>
                       {t("转录服务 URL")}
                       <input
@@ -2808,15 +2859,13 @@ function SettingsPanel({
                         required
                         defaultValue={state.settings.asrUrl}
                       />
-                      <small>
-                        {asrProtocol === "openai"
-                          ? t(
-                              "填服务根地址，如 http://host:8105。公网地址要求 HTTPS；本机与私网 IP 允许 HTTP。",
-                            )
-                          : t(
-                              "转录需要单独运行转录服务。本机地址仅在该服务已启动时可用；安装桌面应用不会自动启动服务。",
-                            )}
-                      </small>
+                      {asrProtocol === "openai" && (
+                        <small>
+                          {t(
+                            "填服务根地址，如 http://host:8105。公网地址要求 HTTPS；本机与私网 IP 允许 HTTP。",
+                          )}
+                        </small>
+                      )}
                     </label>
                     {asrProtocol === "openai" && (
                       <label>
@@ -2842,32 +2891,52 @@ function SettingsPanel({
                       />
                     </label>
                   </div>
+                  {asrProtocol === "openai" ? (
+                    <details>
+                      <summary>{t("服务要求与上传格式")}</summary>
+                      <p>
+                        {t(
+                          "整场录音在本机转换为 16 kHz 单声道 FLAC 后上传至 /v1/audio/transcriptions。服务须支持 FLAC 和 diarized_json；不支持单独修复说话人。",
+                        )}
+                      </p>
+                    </details>
+                  ) : (
+                    <p className="muted">
+                      {t(
+                        "请先启动转写服务，再填写服务地址。桌面应用不会自动启动外部服务。",
+                      )}
+                    </p>
+                  )}
                 </>
               )}
             </section>
-            <section className="settings-section">
-              <h3>{t("分析服务")}</h3>
-              <p className="muted">{t("用于会议纪要、项目建议和有据问答。")}</p>
-              <div className="settings-grid">
-                <label>
-                  {t("分析 Base URL")}
+            <section className="service-group">
+              <div className="service-heading">
+                <h3>
+                  <Icon name="note" />
+                  {t("纪要与问答")}
+                </h3>
+                <button
+                  type="button"
+                  disabled={testing}
+                  onClick={() => void testConnection("settings.test")}
+                >
+                  {t("测试已保存的分析连接")}
+                </button>
+              </div>
+              <p className="muted">
+                {t(
+                  "生成纪要、项目建议和回答都需要分析服务，即使录音在本机转写。",
+                )}
+              </p>
+              <div className="service-fields">
+                <label className="full">
+                  {t("分析服务地址")}
                   <input
                     name="baseUrl"
                     type="url"
                     required
                     defaultValue={state.settings.baseUrl}
-                  />
-                </label>
-                <label>
-                  {t("分析 API Key")}
-                  <input
-                    name="key"
-                    type="password"
-                    placeholder={
-                      state.settings.hasKey
-                        ? t("已保存（留空保持）")
-                        : t("仅在主进程使用")
-                    }
                   />
                 </label>
                 <label>
@@ -2879,51 +2948,87 @@ function SettingsPanel({
                   />
                 </label>
                 <label>
-                  {t("上下文预算（tokens）")}
+                  {t("分析服务密钥")}
                   <input
-                    name="budget"
-                    type="number"
-                    min={4096}
-                    max={262144}
-                    defaultValue={state.settings.contextBudget}
+                    name="key"
+                    type="password"
+                    placeholder={
+                      state.settings.hasKey
+                        ? t("已保存（留空保持）")
+                        : t("输入服务商提供的密钥")
+                    }
                   />
                 </label>
-                <label>
-                  {t("最大输出长度（tokens）")}
-                  <input
-                    name="maxOutputTokens"
-                    aria-label={t("最大输出长度（tokens）")}
-                    aria-describedby="max-output-help"
-                    type="number"
-                    min={1024}
-                    max={32768}
-                    required
-                    defaultValue={state.settings.maxOutputTokens ?? 32768}
-                  />
-                  <small id="max-output-help">
-                    {t(
-                      "正文与思考可能共享额度；截断时会在此上限和上下文预算内自动重试一次。",
-                    )}
-                  </small>
-                </label>
-                <label>
-                  {t("Qwen 思考模式（vLLM）")}
-                  <select
-                    name="thinkingMode"
-                    aria-label={t("Qwen 思考模式（vLLM）")}
-                    aria-describedby="thinking-mode-help"
-                    defaultValue={state.settings.thinkingMode ?? "default"}
-                  >
-                    <option value="default">{t("跟随服务设置")}</option>
-                    <option value="disabled">{t("关闭思考")}</option>
-                    <option value="enabled">{t("开启思考")}</option>
-                  </select>
-                  <small id="thinking-mode-help">
-                    {t(
-                      "仅用于支持 Qwen 思考开关的 vLLM 服务。其他服务请选择“跟随服务设置”。",
-                    )}
-                  </small>
-                </label>
+              </div>
+              <details
+                onInvalid={(event) => {
+                  event.currentTarget.open = true;
+                }}
+              >
+                <summary>
+                  {t("高级参数")}
+                  <small>{t("上下文、输出长度与 Qwen 思考模式")}</small>
+                </summary>
+                <div className="service-fields">
+                  <label>
+                    {t("上下文预算（tokens）")}
+                    <input
+                      name="budget"
+                      type="number"
+                      min={4096}
+                      max={262144}
+                      required
+                      defaultValue={state.settings.contextBudget}
+                    />
+                  </label>
+                  <label>
+                    {t("最大输出长度（tokens）")}
+                    <input
+                      name="maxOutputTokens"
+                      aria-label={t("最大输出长度（tokens）")}
+                      aria-describedby="max-output-help"
+                      type="number"
+                      min={1024}
+                      max={32768}
+                      required
+                      defaultValue={state.settings.maxOutputTokens ?? 32768}
+                    />
+                    <small id="max-output-help">
+                      {t(
+                        "正文与思考可能共享额度；截断时会在此上限和上下文预算内自动重试一次。",
+                      )}
+                    </small>
+                  </label>
+                  <label>
+                    {t("Qwen 思考模式（vLLM）")}
+                    <select
+                      name="thinkingMode"
+                      aria-label={t("Qwen 思考模式（vLLM）")}
+                      aria-describedby="thinking-mode-help"
+                      defaultValue={state.settings.thinkingMode ?? "default"}
+                    >
+                      <option value="default">{t("跟随服务设置")}</option>
+                      <option value="disabled">{t("关闭思考")}</option>
+                      <option value="enabled">{t("开启思考")}</option>
+                    </select>
+                    <small id="thinking-mode-help">
+                      {t(
+                        "仅用于支持 Qwen 思考开关的 vLLM 服务。其他服务请选择“跟随服务设置”。",
+                      )}
+                    </small>
+                  </label>
+                </div>
+                <p>
+                  {t(
+                    "Qwen 识别画面时优先关闭思考。选择“跟随服务设置”时，Qwen 提取事实和组织章节的首次请求也会尝试关闭思考。审核和纪要仍使用上方设置。",
+                  )}
+                </p>
+              </details>
+              <details>
+                <summary>
+                  {t("录像画面识别")}
+                  <small>{t("图片模型与连接测试")}</small>
+                </summary>
                 <label>
                   {t("图片模型名称（留空使用分析模型）")}
                   <input
@@ -2933,88 +3038,104 @@ function SettingsPanel({
                   />
                   <small>
                     {t(
-                      "Qwen 识别画面时优先关闭思考。选择“跟随服务设置”时，Qwen 提取事实和组织章节的首次请求也会尝试关闭思考。审核和纪要仍使用上方设置。",
+                      "录像在本机提取音轨和截图；视频原文件保留在本机。画面识别与核对需要支持图片输入的模型。",
                     )}
                   </small>
                 </label>
-              </div>
+                <button
+                  type="button"
+                  disabled={testing}
+                  onClick={() => void testConnection("settings.testVision")}
+                >
+                  {t("测试已保存的图片连接")}
+                </button>
+              </details>
             </section>
-            <h3>{t("数据发送范围")}</h3>
-            <div className="privacy">
-              {asrMode === "remote"
-                ? t(
-                    "转录会发送所选会议音频、背景和关键词。分析会发送相关转录、背景、关键词、模板要求、校对的姓名映射及项目记忆（含自动整理和人工纠正的内容）。问答会发送检索到的转录内容。远程服务的数据保留规则由你配置的服务提供方决定。",
-                  )
-                : t(
-                    "本地转写不发送音频。分析与问答会向配置的分析服务发送相关转录、背景、关键词和项目记录。分析还会使用同项目自动整理的事项和人工纠正的内容。",
-                  )}{" "}
-              {t(
-                "对话历史保存在本地会议库。追问时，最多附带最近三轮问答的节选。",
-              )}{" "}
-              {t(
-                "生成标题会向分析服务发送所选纪要或详细分析的要点。换一批时还会发送上一批候选标题。",
-              )}
+            <section className="service-group">
+              <h3>
+                <Icon name="shield" />
+                {t("数据发送范围")}
+              </h3>
+              <ul className="sharing-scope">
+                <li>
+                  {asrMode === "local"
+                    ? t("本机转写不会发送录音，无需勾选下方授权。")
+                    : asrProtocol === "openai"
+                      ? t("转写服务会收到整场录音、转写语言和关键词。")
+                      : t("转写服务会收到所选会议的音频、背景和关键词。")}
+                </li>
+                <li>
+                  {t(
+                    "分析服务会收到相关转录、背景、关键词、模板要求、校对后的姓名和项目记忆，包括自动整理和人工纠正的内容。",
+                  )}
+                </li>
+                <li>
+                  {t(
+                    "问答会发送检索到的转录片段。对话记录保存在本机，追问时最多附上最近三轮问答的节选。",
+                  )}
+                </li>
+                <li>
+                  {t(
+                    "生成标题会向分析服务发送所选纪要或详细分析的要点。换一批时还会发送上一批候选标题。",
+                  )}
+                </li>
+              </ul>
+              <p className="muted">
+                {t("远程服务如何保留数据，取决于服务商的政策。")}
+              </p>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  name="consent"
+                  defaultChecked={state.settings.consent}
+                />
+                {t("我了解上述发送内容，并允许向配置的服务发送。")}
+              </label>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  name="visualConsent"
+                  defaultChecked={state.settings.visualConsent ?? false}
+                />
+                {t(
+                  "允许向上述分析服务发送选中的关键画面和画面观察，用于录像分析。",
+                )}
+              </label>
+            </section>
+            <div className="service-save">
+              <span role="status">
+                {message
+                  ? localizeMessage(message)
+                  : t("修改后请保存。测试连接使用已保存的配置。")}
+              </span>
+              <button className="primary" type="submit" disabled={testing}>
+                {t("保存配置")}
+              </button>
             </div>
-            <label className="checkbox">
-              <input
-                type="checkbox"
-                name="consent"
-                defaultChecked={state.settings.consent}
-              />
-              {t("我了解上述发送内容，并允许向配置的服务发送。")}
-            </label>
-            <label className="checkbox">
-              <input
-                type="checkbox"
-                name="visualConsent"
-                defaultChecked={state.settings.visualConsent ?? false}
-              />
-              {t(
-                "允许向上述分析服务发送选中的关键画面和画面观察，用于录像分析。",
-              )}
-            </label>
-            <p className="muted">
-              {t(
-                "录像在本机提取音轨和截图；视频原文件保留在本机。画面识别与核对需要支持图片输入的模型。",
-              )}
-            </p>
-            <button className="primary">{t("保存配置")}</button>{" "}
-            <button
-              type="button"
-              onClick={() =>
-                void run({ op: "settings.test" })
-                  .then(setMessage)
-                  .catch((e) => setMessage(e.message))
-              }
-            >
-              {t("测试已保存的分析连接")}
-            </button>{" "}
-            <button
-              type="button"
-              onClick={() =>
-                void run({ op: "settings.testVision" })
-                  .then(setMessage)
-                  .catch((e) => setMessage(e.message))
-              }
-            >
-              {t("测试已保存的图片连接")}
-            </button>
-            <p role="status">{localizeMessage(message ?? "")}</p>
           </form>
-        </>
+        </div>
       )}
       {section === "backup" && (
         <>
           <h2>{t("完整备份与迁移")}</h2>
           <p className="muted">
             {t(
-              "包含音视频、关键画面、原始转录、校对历史、分析和引用，不包含服务密钥。恢复会切换会议库，原库保留在本机。",
+              "包含会议音视频、关键画面、原始转录、校对历史、分析、引用及保留中的全天录音和截图，不包含服务密钥。恢复会切换会议库，原库保留在本机。",
             )}
           </p>
           <button
             onClick={() =>
               void run({ op: "backup" })
-                .then(() => notify(t("备份操作已结束")))
+                .then((result) =>
+                  notify(
+                    result?.missingAmbient
+                      ? t(
+                          "已导出备份，但有 {p0} 个全天录音或截图文件缺失，未能包含在备份中。",
+                          { p0: result.missingAmbient },
+                        )
+                      : t("备份操作已结束"),
+                  ),
+                )
                 .catch(() => {})
             }
           >

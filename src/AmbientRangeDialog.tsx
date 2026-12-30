@@ -1,11 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { maxAmbientRangeMs, type AmbientRangePreview } from "../shared/ambient";
+import {
+  maxAmbientRangeMs,
+  type AmbientCandidate,
+  type AmbientRangePreview,
+} from "../shared/ambient";
 import type { Meeting, Request, State } from "../shared/types";
 import { localizeMessage, t } from "./i18n";
 
 const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 8);
 const local = (ms: number) =>
   `${new Date(ms).toLocaleDateString("sv-SE")}T${clock(ms)}`;
+
+export function candidateRange(candidate: AmbientCandidate) {
+  const ongoing = candidate.status === "candidate" || !candidate.endedAt;
+  return {
+    candidateId: candidate.id,
+    from: Date.parse(candidate.startedAt),
+    to: ongoing ? Date.now() : Date.parse(candidate.endedAt!),
+    ongoing,
+  };
+}
 
 function MediaPreview({
   media,
@@ -75,6 +89,8 @@ export function AmbientRangeDialog({
   from,
   to,
   entireEvent,
+  candidateId,
+  ongoing,
   state,
   run,
   close,
@@ -83,6 +99,8 @@ export function AmbientRangeDialog({
   from: number;
   to: number;
   entireEvent: boolean;
+  candidateId?: string;
+  ongoing?: boolean;
   state: State;
   run: (r: Request) => Promise<any>;
   close: () => void;
@@ -109,7 +127,9 @@ export function AmbientRangeDialog({
   }>();
   const start = Date.parse(first),
     end = Date.parse(last);
-  const valid = end > start && end - start <= maxAmbientRangeMs;
+  const outsideCandidate = !!candidateId && (start >= to || end <= from);
+  const valid =
+    !outsideCandidate && end > start && end - start <= maxAmbientRangeMs;
   const media =
     result?.start === start && result.end === end ? result.media : undefined;
   const includeFrames = saveFrames && !!media?.frames.length;
@@ -152,14 +172,51 @@ export function AmbientRangeDialog({
       clearTimeout(timer);
     };
   }, [start, end, refresh]);
+  const lower = candidateId ? from - 300000 : from;
+  const upper = candidateId ? to + 300000 : to;
+  const extension = (before: boolean) => {
+    const edge = before ? from : Math.ceil(to / 1000) * 1000;
+    const options = [0, 1, 3, 5].map((minutes) => ({
+      minutes,
+      value: local(edge + (before ? -1 : 1) * minutes * 60000),
+    }));
+    const selected = options.find((o) => o.value === (before ? first : last));
+    return (
+      <label>
+        {t(before ? "提前开始" : "延后结束")}
+        <select
+          value={selected?.minutes ?? ""}
+          onChange={(e) =>
+            (before ? setFirst : setLast)(
+              options.find((o) => o.minutes === +e.target.value)!.value,
+            )
+          }
+        >
+          {!selected && (
+            <option disabled value="">
+              {t("自定义时间")}
+            </option>
+          )}
+          {options.map(({ minutes }) => (
+            <option key={minutes} value={minutes}>
+              {minutes ? t("{p0} 分钟", { p0: minutes }) : t("不扩展")}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  };
   const percent = (value: number) =>
-    Math.min(100, Math.max(0, ((value - from) / Math.max(1, to - from)) * 100));
+    Math.min(
+      100,
+      Math.max(0, ((value - lower) / Math.max(1, upper - lower)) * 100),
+    );
   const pointerTime = (e: React.PointerEvent) => {
     const rect = e.currentTarget.getBoundingClientRect();
     return (
       Math.round(
-        (from +
-          (to - from) *
+        (lower +
+          (upper - lower) *
             Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))) /
           1000,
       ) * 1000
@@ -178,6 +235,7 @@ export function AmbientRangeDialog({
     try {
       const meeting = await run({
         op: "ambient.range.create",
+        candidateId,
         start: new Date(start).toISOString(),
         end: new Date(end).toISOString(),
         revision: media.revision,
@@ -208,7 +266,18 @@ export function AmbientRangeDialog({
         if (!pending) close();
       }}
     >
-      <h2 id="range-title">{t("按时段补建会议")}</h2>
+      <h2 id="range-title">
+        {candidateId
+          ? t("会议候选 · {p0} – {p1}", { p0: clock(from), p1: clock(to) })
+          : t("按时段补建会议")}
+      </h2>
+      {ongoing && (
+        <p className="warning">
+          {t(
+            "通话还在进行。现在补建只会保存已有片段，不会追加后续录音。建议通话结束后再补建。",
+          )}
+        </p>
+      )}
       <p className="dialog-description">
         {t(
           "拖选时间段，或输入起止时间。仅使用已保存的录音和定时截图，不会中断采集。",
@@ -221,6 +290,12 @@ export function AmbientRangeDialog({
         }}
       >
         <fieldset disabled={pending}>
+          {candidateId && (
+            <div className="range-grid range-extensions">
+              {extension(true)}
+              {extension(false)}
+            </div>
+          )}
           <div className="range-grid">
             <label>
               {t("开始时间")}
@@ -276,7 +351,7 @@ export function AmbientRangeDialog({
             )}
           </div>
           <div className="range-times">
-            <time>{clock(from)}</time>
+            <time>{clock(lower)}</time>
             {valid && (
               <strong>
                 {t("已选 {p0} 分 {p1} 秒", {
@@ -285,11 +360,13 @@ export function AmbientRangeDialog({
                 })}
               </strong>
             )}
-            <time>{clock(to)}</time>
+            <time>{clock(upper)}</time>
           </div>
           <section className="range-media" aria-label={t("可用素材")}>
             <div className="day-row" aria-live="polite">
-              {!valid ? (
+              {outsideCandidate ? (
+                t("所选时段与会议候选不重叠。")
+              ) : !valid ? (
                 t("结束时间须晚于开始时间，单次最长约 12 小时 25 分钟。")
               ) : media ? (
                 <>

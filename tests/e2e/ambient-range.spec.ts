@@ -55,6 +55,7 @@ test("select a range, preview saved media and analyze the archived audio and scr
     retained: false,
     bytes: statSync(join(dir("audio"), audio)).size,
     vad: "speech",
+    activity: { call: true, idleSeconds: 0 },
   });
   store.putAmbientFrame({
     id: randomUUID(),
@@ -67,6 +68,19 @@ test("select a range, preview saved media and analyze the archived audio and scr
     height: 180,
     excluded: false,
     changed: true,
+  });
+  const candidateId = randomUUID();
+  store.putAmbientCandidate({
+    id: candidateId,
+    sessionId,
+    startedAt: at(5),
+    endedAt: at(25),
+    status: "ended",
+    signals: ["call"],
+    confirmedAt: null,
+    meetingId: null,
+    bufferStart: null,
+    bufferEnd: null,
   });
   store.finishAmbientSession(sessionId);
   store.close();
@@ -222,6 +236,41 @@ test("select a range, preview saved media and analyze the archived audio and scr
       .toBeGreaterThanOrEqual(5);
     await page.getByRole("button", { name: /生成分析/ }).click();
     await expect(page.getByLabel("结合关键画面生成纪要")).not.toBeChecked();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "全天工作台" }).click();
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].setSize(1360, 960),
+    );
+    await page
+      .getByRole("button", { name: "从候选补建会议", exact: true })
+      .click();
+    await expect(dialog.getByLabel("开始时间")).toHaveValue(`${date}T09:00:05`);
+    await page.keyboard.press("Escape");
+    await page.locator(".day-event").first().click();
+    const candidate = page.locator('.day-scale button[data-tone="candidate"]');
+    await page.screenshot({ path: test.info().outputPath("timeline.png") });
+    await candidate.press("Enter");
+    await expect(dialog.getByLabel("开始时间")).toHaveValue(`${date}T09:00:05`);
+    await expect(dialog.getByLabel("结束时间")).toHaveValue(`${date}T09:00:25`);
+    await dialog.getByLabel("提前开始").selectOption("1");
+    await dialog.getByLabel("延后结束").selectOption("3");
+    await expect(dialog.getByLabel("开始时间")).toHaveValue(`${date}T08:59:05`);
+    await expect(dialog.getByLabel("结束时间")).toHaveValue(`${date}T09:03:25`);
+    await expect(dialog).toContainText("录音缺口");
+    await page.screenshot({ path: test.info().outputPath("candidate.png") });
+    await dialog.getByRole("button", { name: "创建会议", exact: true }).click();
+    await expect(page.locator(".player audio")).toBeVisible();
+    expect(
+      (await state()).meetings.find(
+        (item: any) => item.ambientSource?.candidateId === candidateId,
+      ),
+    ).toBeTruthy();
+    await page.getByRole("button", { name: "全天工作台" }).click();
+    await expect(page.locator(".candidate-notice")).toHaveCount(0);
+    await page.locator(".day-event").first().click();
+    await candidate.click();
+    await expect(page.locator(".player audio")).toBeVisible();
+    expect((await state()).meetings).toHaveLength(2);
   } finally {
     await app.close();
     server.close();

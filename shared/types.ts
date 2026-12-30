@@ -530,6 +530,7 @@ export const RequestSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("ambient.stop") }),
   z.object({ op: z.literal("ambient.pause") }),
   z.object({ op: z.literal("ambient.resume") }),
+  z.object({ op: z.literal("ambient.meeting"), active: z.boolean() }),
   z.object({ op: z.literal("ambient.summary") }),
   z.object({ op: z.literal("ambient.candidate.ignore") }),
   z.object({ op: z.literal("ambient.candidate.confirm") }),
@@ -539,6 +540,7 @@ export const RequestSchema = z.discriminatedUnion("op", [
   z
     .object({
       op: z.literal("ambient.range.create"),
+      candidateId: Id.optional(),
       ...rangeBounds,
       title: z.string().trim().min(1).max(300),
       projectId: Id.nullable(),
@@ -585,6 +587,7 @@ export const RequestSchema = z.discriminatedUnion("op", [
     seq: z.number().int().min(0),
     startedAt: z.string().datetime({ offset: true }),
     endedAt: z.string().datetime({ offset: true }),
+    vad: z.enum(["speech", "silence", "unknown"]),
     data: z.instanceof(Uint8Array),
   }),
   z.object({
@@ -610,7 +613,11 @@ export const RequestSchema = z.discriminatedUnion("op", [
     mic: z.instanceof(Uint8Array),
     system: z.instanceof(Uint8Array),
   }),
-  z.object({ op: z.literal("record.stop"), id: Id }),
+  z.object({
+    op: z.literal("record.stop"),
+    id: Id,
+    interrupted: z.boolean().optional(),
+  }),
   z.object({ op: z.literal("record.guard"), id: Id, view: GuardViewSchema }),
   z.object({
     op: z.literal("transcript.save"),

@@ -138,7 +138,7 @@ function updateAmbientTray() {
     Menu.buildFromTemplate([
       {
         label: status === "paused" ? "恢复全天记录" : "暂停全天记录",
-        enabled: !!ambient?.state().sessionId,
+        enabled: !!ambient?.state().sessionId && !ambient.state().meetingActive,
         click: () => {
           if (!ambient?.state().sessionId) return;
           if (status === "paused") ambient.resume();
@@ -332,6 +332,7 @@ function openStore(resume = false) {
   if (resume) services.resumeInterrupted(interrupted);
 }
 function idle() {
+  if (ambient.busy) throw new Error("请先结束全天记录，并等待环境转写完成");
   if (
     recording ||
     screenRecording ||
@@ -388,15 +389,16 @@ function mediaFile(host: string, name: string) {
     },
   );
 }
-function finishRecording() {
+function finishRecording(interrupted = false) {
   if (!recording) return;
   closeRecordingGuard();
   const id = recording.id;
   recording.writer.close();
   recording = null;
   const m = store.get<Meeting>("meetings", id);
-  m.status = "ready";
+  m.status = interrupted ? "interrupted" : "ready";
   store.put("meetings", m);
+  if (quitAfterCapture) app.quit();
 }
 function finishScreenCapture(id: string, interrupted = false): Promise<void> {
   const existing = finalizingScreens.get(id);
@@ -453,15 +455,21 @@ function finishScreenCapture(id: string, interrupted = false): Promise<void> {
   finalizingScreens.set(id, work);
   return work;
 }
-function requestScreenStop(quit = false) {
-  quitAfterCapture ||= quit;
-  if (screenRecording) {
-    const id = screenRecording.id;
-    win?.webContents.send("meeting:capture-stop");
-    setTimeout(() => {
-      if (screenRecording?.id === id) void finishScreenCapture(id, true);
-    }, 5000).unref();
-  }
+function requestCaptureQuit() {
+  if (quitAfterCapture) return;
+  quitAfterCapture = true;
+  const capture = recording ?? screenRecording;
+  if (!capture) return; // An already finalizing screen capture quits on completion.
+  if (!win.isDestroyed()) win.webContents.send("meeting:capture-stop");
+  // Allow the audio worklet's five-second flush timeout and queued IPC writes.
+  setTimeout(
+    () => {
+      if (recording === capture) finishRecording(true);
+      if (screenRecording === capture)
+        void finishScreenCapture(capture.id, true);
+    },
+    recording ? 7000 : 5000,
+  ).unref();
 }
 let currentShift: string | null = null;
 function startAmbient(automatic = false) {
@@ -477,6 +485,7 @@ function startAmbient(automatic = false) {
     screenRecording ||
     finalizingScreens.size ||
     mediaOperations.size ||
+    ambient.state().meetingActive ||
     maintenance
   )
     throw new Error("请先结束当前录制或文件操作");
@@ -509,7 +518,9 @@ app.whenReady().then(async () => {
   createAmbientTray();
   ambient.cleanup();
   const ambientCleanupTimer = setInterval(
-    () => ambient.cleanup(),
+    () => {
+      if (!maintenance) ambient.cleanup();
+    },
     60 * 60 * 1000,
   );
   ambientCleanupTimer.unref();
@@ -537,6 +548,7 @@ app.whenReady().then(async () => {
     }
     if (
       !shift ||
+      ambient.state().meetingActive ||
       !prefs?.enabled ||
       !prefs.consent ||
       recording ||
@@ -555,26 +567,26 @@ app.whenReady().then(async () => {
   }, 15_000);
   ambientScheduleTimer.unref();
   const dailySummaryTimer = setInterval(() => {
+    if (maintenance) return;
     const prefs = settings().ambient;
     if (!prefs?.dailySummaryEnabled) return;
     const now = new Date();
     const [hours, minutes] = prefs.dailySummaryTime.split(":").map(Number);
     if (now.getHours() !== hours || now.getMinutes() !== minutes) return;
     const date = now.toLocaleDateString("sv-SE");
-    void generateAmbientDailySummary(store, services, date).catch(() => {});
+    activeRequests++;
+    void generateAmbientDailySummary(store, services, date)
+      .catch(() => {})
+      .finally(() => {
+        activeRequests--;
+      });
   }, 60_000);
   dailySummaryTimer.unref();
   powerMonitor.on("suspend", () => {
     const state = ambient.state();
     if (state.sessionId) stopAmbient(state.status === "paused", true);
     if (screenRecording) void finishScreenCapture(screenRecording.id, true);
-    if (recording) {
-      const id = recording.id;
-      finishRecording();
-      const m = store.get<Meeting>("meetings", id);
-      m.status = "interrupted";
-      store.put("meetings", m);
-    }
+    if (recording) finishRecording(true);
   });
   protocol.handle("meeting", async (req) => {
     try {
@@ -898,6 +910,25 @@ app.whenReady().then(async () => {
           case "ambient.stop":
             value = stopAmbient(true);
             break;
+          case "ambient.meeting": {
+            if (recording || screenRecording || quitAfterCapture) break;
+            if (!r.active) {
+              screenSelection = null;
+              screenGrant = null;
+            }
+            if (!r.active && ambient.state().sessionId) {
+              const prefs = settings().ambient;
+              if (
+                !prefs?.enabled ||
+                !prefs.consent ||
+                (currentShift &&
+                  currentShift !== ambientShift(new Date(), prefs))
+              )
+                stopAmbient();
+            }
+            ambient.setMeetingActive(r.active);
+            break;
+          }
           case "ambient.pause":
             value = ambient.pause();
             break;
@@ -920,6 +951,8 @@ app.whenReady().then(async () => {
             break;
           case "ambient.range.create":
             value = await createRangeMeeting(store, library(), r);
+            if (r.candidateId && ambient.candidate()?.id === r.candidateId)
+              ambient.restoreCandidate(store.ambientCandidate(r.candidateId));
             break;
           case "ambient.transcript.retry":
             value = ambient.retryTranscript(r.id);
@@ -960,6 +993,7 @@ app.whenReady().then(async () => {
               r.startedAt,
               r.endedAt,
               r.data,
+              r.vad,
             );
             break;
           case "ambient.audio.vad":
@@ -979,7 +1013,7 @@ app.whenReady().then(async () => {
               recording ||
               screenRecording ||
               finalizingScreens.size ||
-              ambient?.state().sessionId
+              (ambient.state().sessionId && !ambient.state().meetingActive)
             )
               throw new Error("已有录制进行中，请先结束全天记录");
             const m = store.get<Meeting>("meetings", r.id);
@@ -1003,15 +1037,12 @@ app.whenReady().then(async () => {
             try {
               recording.writer.append(r.seq, r.mic, r.system);
             } catch (e) {
-              finishRecording();
-              const m = store.get<Meeting>("meetings", r.id);
-              m.status = "interrupted";
-              store.put("meetings", m);
+              finishRecording(true);
               throw e;
             }
             break;
           case "record.stop":
-            if (recording?.id === r.id) finishRecording();
+            if (recording?.id === r.id) finishRecording(r.interrupted);
             break;
           case "record.guard":
             if ((recording ?? screenRecording)?.id === r.id)
@@ -1043,7 +1074,7 @@ app.whenReady().then(async () => {
               recording ||
               screenRecording ||
               finalizingScreens.size ||
-              ambient?.state().sessionId
+              (ambient.state().sessionId && !ambient.state().meetingActive)
             )
               throw new Error("已有录制进行中，请先结束全天记录");
             await Promise.all([
@@ -1059,6 +1090,8 @@ app.whenReady().then(async () => {
             );
             if (!source)
               throw new Error("所选窗口或显示器已不可用，请重新选择");
+            if (ambient.state().sessionId && !ambient.state().meetingActive)
+              throw new Error("已取消设备检查");
             screenSelection = {
               id: source.id,
               name: source.name,
@@ -1074,7 +1107,7 @@ app.whenReady().then(async () => {
               recording ||
               screenRecording ||
               finalizingScreens.size ||
-              ambient?.state().sessionId ||
+              (ambient.state().sessionId && !ambient.state().meetingActive) ||
               !screenGrant
             )
               throw new Error("请重新检查录制来源与权限");
@@ -1399,7 +1432,12 @@ app.whenReady().then(async () => {
                         preferences.defaultReportLanguage ?? "auto",
                     }),
                   );
-                await backup(store, library(), out.filePath);
+                value = await backup(
+                  store,
+                  library(),
+                  out.filePath,
+                  preferences.ambient?.retentionDays,
+                );
               }
             } finally {
               maintenance = false;
@@ -1557,41 +1595,32 @@ app.whenReady().then(async () => {
   win.webContents.on("render-process-gone", () => closeRecordingGuard());
   win.webContents.on("will-navigate", (e) => e.preventDefault());
   win.on("close", (e) => {
-    if (screenRecording || finalizingScreens.size) {
-      e.preventDefault();
-      if (quitAfterCapture) return;
-      const answer = dialog.showMessageBoxSync(win, {
-        type: "question",
-        buttons: [uiText("继续录制"), uiText("保存并退出")],
-        defaultId: 0,
-        cancelId: 0,
-        message: uiText("录像仍在录制或整理，是否保存并退出？"),
-      });
-      if (answer === 1) requestScreenStop(true);
-      return;
-    }
-    if (recording) {
-      const answer = dialog.showMessageBoxSync(win, {
-        type: "question",
-        buttons: [uiText("继续录音"), uiText("保存并退出")],
-        defaultId: 0,
-        cancelId: 0,
-        message: uiText("会议仍在录音，是否保存并退出？"),
-      });
-      if (answer === 0) e.preventDefault();
-      else finishRecording();
-    }
+    if (!recording && !screenRecording && !finalizingScreens.size) return;
+    e.preventDefault();
+    if (quitAfterCapture) return;
+    const answer = dialog.showMessageBoxSync(win, {
+      type: "question",
+      buttons: [
+        recording ? uiText("继续录音") : uiText("继续录制"),
+        uiText("保存并退出"),
+      ],
+      defaultId: 0,
+      cancelId: 0,
+      message: recording
+        ? uiText("会议仍在录音，是否保存并退出？")
+        : uiText("录像仍在录制或整理，是否保存并退出？"),
+    });
+    if (answer === 1) requestCaptureQuit();
   });
   await win.loadFile(join(__dirname, "../dist/index.html"));
 });
 app.on("window-all-closed", () => app.quit());
 app.on("before-quit", (e) => {
-  if (screenRecording || finalizingScreens.size) {
+  if (recording || screenRecording || finalizingScreens.size) {
     e.preventDefault();
-    requestScreenStop(true);
+    requestCaptureQuit();
     return;
   }
-  if (recording) finishRecording();
   stopAmbientCalls?.();
   stopAmbientCalls = undefined;
   if (ambient?.state().sessionId) ambient.stop(true);

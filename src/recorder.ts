@@ -170,13 +170,19 @@ export class Recorder {
   private async finish() {
     this.stopping = true;
     this.speech?.setActive(false);
+    let interrupted = true;
     try {
       if (this.node) await this.active(false);
+      interrupted = false;
     } finally {
       try {
         await this.pending;
         if (this.id)
-          await this.bridge.invoke({ op: "record.stop", id: this.id });
+          await this.bridge.invoke({
+            op: "record.stop",
+            id: this.id,
+            interrupted,
+          });
       } finally {
         await this.dispose();
       }

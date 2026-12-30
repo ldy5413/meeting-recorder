@@ -205,6 +205,16 @@ export const messages = {
   无效音频数据块: "Invalid audio chunk",
   "录音达到 WAV 文件容量上限": "Recording reached the WAV size limit",
   备份版本不兼容: "Incompatible backup version",
+  "备份超过 30 GB 安全上限": "Backup exceeds the 30 GB safety limit",
+  备份素材不是普通文件: "Backup media must be regular files",
+  全天记录会话无效: "Invalid all-day recording session",
+  全天记录素材路径无效: "Invalid all-day media path",
+  "全天记录素材不可用，请检查存储目录后再备份":
+    "All-day media is unavailable. Check the storage directory before backing up.",
+  备份全天记录素材缺失或路径无效:
+    "All-day media is missing or has an invalid path in the backup",
+  备份全天记录素材缺少对应记录:
+    "All-day media in the backup has no matching record",
   备份包含非标准数据库对象: "Backup contains unsupported database objects",
   备份数据库损坏: "Backup database is corrupt",
   数据库版本不兼容: "Incompatible database version",
@@ -213,6 +223,8 @@ export const messages = {
   备份画面缺失: "Backup frames are missing",
   备份记录标识不一致: "Backup record IDs are inconsistent",
   分析版本不存在: "Analysis version not found",
+  "请先结束全天记录，并等待环境转写完成":
+    "Stop all-day recording and wait for ambient transcription to finish",
   "请先结束录音，并等待后台任务和文件操作结束":
     "Stop recording and wait for background tasks and file operations to finish",
   "正在导入或提取此会议的媒体，请稍后重试":
@@ -319,6 +331,10 @@ export const messages = {
   转录服务忙: "Transcription service is busy",
   "录音超过转录服务的上传大小上限，请调高服务端限制或改用内置本地转写":
     "The recording exceeds the transcription service's upload size limit. Raise the service limit or use built-in local transcription",
+  "转录服务地址已改变，请新建任务":
+    "The transcription service URL has changed. Start a new job.",
+  转录服务未返回有效分段:
+    "The transcription service returned no valid segments",
   "转录服务未返回分段；纯文本格式不符合本应用要求，请确认服务支持 response_format=diarized_json":
     "The transcription service returned no segments; plain-text output is not supported. Confirm the service supports response_format=diarized_json",
   "请在设置中填写转录模型名称（OpenAI 兼容协议）":
@@ -843,7 +859,29 @@ export const messages = {
   空闲: "Idle",
   锁屏: "Locked",
   手动暂停: "Paused manually",
+  采集暂停: "Capture paused",
+  会议录制期间暂停采集: "Capture paused for meeting recording",
   采集已停止: "Capture off",
+  开始采集: "Start capture",
+  暂停采集: "Pause capture",
+  恢复采集: "Resume capture",
+  会议结束后自动恢复: "Capture resumes after the meeting",
+  会议录制中: "Meeting recording in progress",
+  "开启后会保存麦克风、系统声音和所有显示器的截图，保留 {p0} 天。工作日程内会自动开始采集（{p1} – {p2}）。":
+    "Capture saves microphone audio, system audio and screenshots of all displays for {p0} days. It starts automatically on scheduled days ({p1} – {p2}).",
+  允许并开始采集: "Allow and start capture",
+  从候选补建会议: "Create meeting from candidate",
+  提前开始: "Start earlier",
+  延后结束: "End later",
+  不扩展: "No extension",
+  自定义时间: "Custom time",
+  "该候选已关联会议，请刷新后查看。":
+    "This candidate already has a meeting. Refresh to view it.",
+  "所选时段与会议候选不重叠。":
+    "The selected range does not overlap the candidate.",
+  "会议候选 · {p0} – {p1}": "Meeting candidate · {p0} – {p1}",
+  "通话还在进行。现在补建只会保存已有片段，不会追加后续录音。建议通话结束后再补建。":
+    "This call is ongoing. Creating a meeting now saves only existing clips; later audio won’t be added. For the full call, wait until it ends.",
   暂停记录: "Pause capture",
   恢复记录: "Resume capture",
   正在采集: "Capturing",
@@ -1086,6 +1124,49 @@ export const messages = {
   "录音、校对记录和分析保存在本机。密钥通过系统凭据加密保存。":
     "Recordings, transcript edits and analyses are stored locally. Keys are encrypted using system credentials.",
   配置已保存: "Configuration saved",
+  录音转写: "Audio transcription",
+  "在会议中选择语言。首次转写会自动下载对应模型，之后可离线使用，录音留在本机。":
+    "Choose a language in the meeting. Its model downloads on first use and then works offline. Recordings stay on this device.",
+  "请先启动转写服务，再填写服务地址。桌面应用不会自动启动外部服务。":
+    "Start your transcription service before entering its address. The desktop app does not start external services.",
+  服务要求与上传格式: "Service requirements and upload format",
+  纪要与问答: "Minutes and Q&A",
+  "生成纪要、项目建议和回答都需要分析服务，即使录音在本机转写。":
+    "Minutes, project suggestions and answers use the analysis service even when you transcribe locally.",
+  输入服务商提供的密钥: "Enter your provider’s API key",
+  高级参数: "Advanced settings",
+  "上下文、输出长度与 Qwen 思考模式":
+    "Context, output limits and Qwen thinking mode",
+  录像画面识别: "Video frame analysis",
+  图片模型与连接测试: "Vision model and connection test",
+  "本机转写不会发送录音，无需勾选下方授权。":
+    "On-device transcription does not send audio or require sharing permission.",
+  "转写服务会收到整场录音、转写语言和关键词。":
+    "The transcription service receives the full recording, language and keywords.",
+  "转写服务会收到所选会议的音频、背景和关键词。":
+    "The transcription service receives audio, context and keywords for the selected meeting.",
+  "分析服务会收到相关转录、背景、关键词、模板要求、校对后的姓名和项目记忆，包括自动整理和人工纠正的内容。":
+    "The analysis service receives relevant transcripts, context, keywords, template instructions, reviewed names and project memory, including automatic summaries and manual corrections.",
+  "问答会发送检索到的转录片段。对话记录保存在本机，追问时最多附上最近三轮问答的节选。":
+    "Q&A sends matching transcript excerpts. Chat history stays on this device. Follow-ups may include excerpts from the last three exchanges.",
+  "远程服务如何保留数据，取决于服务商的政策。":
+    "Remote services retain data according to their own policies.",
+  "修改后请保存。测试连接使用已保存的配置。":
+    "Save your changes before testing. Tests use the saved configuration.",
+  "正在测试连接…": "Testing connection…",
+  记录与存储: "Capture and storage",
+  "非会议时间，分段保存麦克风和系统声音，定时截取所有显示器的画面。设置会自动保存。":
+    "Outside meetings, save microphone and system audio in clips and take periodic screenshots of every display. Settings save automatically.",
+  "结束全天记录后可修改灰色的采集选项。":
+    "Stop ambient recording to change the disabled capture options.",
+  隐私与排除规则: "Privacy and exclusions",
+  设置截图遮蔽区域: "Set screenshot redaction regions",
+  "只转写有人说话的片段。转写结果保留在本机，标为未核对，不会写入正式会议纪要。原始音频不会自动上传。":
+    "Only speech clips are transcribed. Transcripts stay on this device, are marked unreviewed and stay out of meeting minutes. Raw audio is never uploaded automatically.",
+  "高级选项 · 转写处理器": "Advanced · Transcription processor",
+  事件摘要: "Event summaries",
+  "请先在「服务与权限」中允许发送数据，再选择摘要可使用的内容。":
+    "Allow data sharing in Services and permissions before choosing what to include in summaries.",
   转录服务: "Transcription service",
   "连接本机或自建服务，将音视频转换为带说话人的原文。":
     "Connect a local or self-hosted service to transcribe audio and video with speaker labels.",
@@ -1108,8 +1189,8 @@ export const messages = {
   分析服务: "Analysis service",
   "用于会议纪要、项目建议和有据问答。":
     "Used for meeting notes, project proposals and answers with evidence.",
-  "分析 Base URL": "Analysis base URL",
-  "分析 API Key": "Analysis API key",
+  分析服务地址: "Analysis base URL",
+  分析服务密钥: "Analysis API key",
   仅在主进程使用: "Used only in the main process",
   模型名称: "Model name",
   服务支持的模型名: "A model supported by your service",
@@ -1141,9 +1222,11 @@ export const messages = {
   测试已保存的分析连接: "Test saved analysis connection",
   测试已保存的图片连接: "Test saved vision connection",
   完整备份与迁移: "Full backup and migration",
-  "包含音视频、关键画面、原始转录、校对历史、分析和引用，不包含服务密钥。恢复会切换会议库，原库保留在本机。":
-    "Includes media, frames, transcripts, edit history, analyses and citations; excludes service keys. Restoring switches libraries and keeps the original locally.",
+  "包含会议音视频、关键画面、原始转录、校对历史、分析、引用及保留中的全天录音和截图，不包含服务密钥。恢复会切换会议库，原库保留在本机。":
+    "Includes meeting media, frames, transcripts, edit history, analyses, citations, and retained all-day audio and screenshots. Service keys are excluded. Restoring switches libraries and keeps the original locally.",
   备份操作已结束: "Backup operation finished",
+  "已导出备份，但有 {p0} 个全天录音或截图文件缺失，未能包含在备份中。":
+    "Backup exported, but {p0} missing all-day audio or screenshot files could not be included.",
   导出完整备份: "Export full backup",
   从备份恢复: "Restore from backup",
   "当前本地会议库：": "Current local library: ",

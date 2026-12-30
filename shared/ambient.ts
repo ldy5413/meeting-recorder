@@ -68,6 +68,8 @@ export interface AmbientState {
   status: AmbientCaptureStatus;
   startedAt: string | null;
   pausedAt: string | null;
+  meetingActive?: boolean;
+  resumeAfterMeeting?: boolean;
   activeWindow?: { process: string; title: string };
   lastError?: string;
 }

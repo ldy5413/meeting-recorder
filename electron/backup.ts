@@ -1,6 +1,7 @@
 import * as tar from "tar";
 import {
   mkdirSync,
+  lstatSync,
   mkdtempSync,
   readdirSync,
   copyFileSync,
@@ -28,48 +29,128 @@ import {
 } from "../shared/types";
 import { ResolvedLanguageSchema } from "../shared/language";
 import { validateMinutes } from "../shared/minutes";
+import { ambientDefaults, cleanupBefore } from "../shared/ambient";
+
+const maxBytes = 30 * 1024 ** 3;
+const sizeError = "备份超过 30 GB 安全上限";
+const directory =
+  /^(audio|frames|ambient(?:\/(?:audio|frames)(?:\/[a-f0-9-]{36})?)?)$/;
+const audioFile =
+  /^audio\/[a-f0-9-]{36}(?:-(?:mic|system|speech|capture))?\.(wav|mp3|m4a|mp4|ogg|webm|flac)$/i;
+const frameFile = /^frames\/[a-f0-9-]{36}\.jpg$/i;
+const ambientFile =
+  /^ambient\/(?:audio\/([a-f0-9-]{36})\/\1-\d+\.webm|frames\/([a-f0-9-]{36})\/\2-[a-f0-9-]{36}\.jpg)$/;
+
+function* ambientMedia(db: DatabaseSync) {
+  const roots = new Map<string, string>();
+  for (const row of db
+    .prepare("SELECT id,data FROM ambient_sessions")
+    .iterate()) {
+    const session = JSON.parse(row.data as string);
+    if (
+      session.id !== row.id ||
+      !Id.safeParse(row.id).success ||
+      !session.settings ||
+      typeof session.settings !== "object" ||
+      Array.isArray(session.settings)
+    )
+      throw new Error("全天记录会话无效");
+    roots.set(session.id, session.settings.storageDirectory?.trim() ?? "");
+  }
+  for (const [table, kind] of [
+    ["ambient_clips", "audio"],
+    ["ambient_frames", "frames"],
+  ]) {
+    for (const row of db.prepare(`SELECT data FROM ${table}`).iterate()) {
+      const item = JSON.parse(row.data as string);
+      const root = roots.get(item.sessionId);
+      const path = `ambient/${kind}/${item.sessionId}/${item.file}`;
+      if (root === undefined || !ambientFile.test(path))
+        throw new Error("全天记录素材路径无效");
+      yield { path, root, item, kind };
+    }
+  }
+}
+
 export async function backup(
   store: Store,
   library: string,
   destination: string,
+  retentionDays = ambientDefaults.retentionDays,
 ) {
+  store.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  const now = new Date();
+  const cutoff = cleanupBefore(now, retentionDays).getTime();
+  const files = new Map<string, string>();
+  let bytes = 0;
+  function include(path: string, source: string) {
+    const stat = lstatSync(source);
+    if (!stat.isFile()) throw new Error("备份素材不是普通文件");
+    bytes += stat.size;
+    if (bytes > maxBytes) throw new Error(sizeError);
+    files.set(path, source);
+  }
+  include("library.sqlite", store.path);
+  for (const kind of ["audio", "frames"]) {
+    const folder = join(library, kind);
+    if (!existsSync(folder)) continue;
+    for (const file of readdirSync(folder)) {
+      const path = `${kind}/${file}`;
+      if (audioFile.test(path) || frameFile.test(path))
+        include(path, join(folder, file));
+    }
+  }
+  const ambient: string[] = [];
+  let missingAmbient = 0;
+  for (const { path, root, item, kind } of ambientMedia(store.db)) {
+    if (!item.retained && Date.parse(item.endedAt ?? item.capturedAt) < cutoff)
+      continue;
+    const source = join(
+      root || join(library, "ambient"),
+      kind,
+      item.sessionId,
+      item.file,
+    );
+    // Earlier backups and cleanup leave metadata after the file is gone.
+    if (!existsSync(source)) {
+      if ((root && !existsSync(dirname(source))) || item.retained)
+        throw new Error("全天记录素材不可用，请检查存储目录后再备份");
+      missingAmbient++;
+      continue;
+    }
+    if (files.has(path)) continue;
+    include(path, source);
+    ambient.push(path);
+  }
+  const manifest = JSON.stringify({
+    format: "meeting-recorder",
+    version: 4,
+    created: now.toISOString(),
+    ambient,
+  });
+  if (bytes + Buffer.byteLength(manifest) > maxBytes)
+    throw new Error(sizeError);
   const staging = mkdtempSync(join(dirname(library), "backup-"));
   try {
-    store.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-    copyFileSync(store.path, join(staging, "library.sqlite"));
-    writeFileSync(
-      join(staging, "manifest.json"),
-      JSON.stringify({
-        format: "meeting-recorder",
-        version: 3,
-        created: new Date().toISOString(),
-      }),
-    );
-    mkdirSync(join(staging, "audio"));
-    for (const file of readdirSync(join(library, "audio")))
-      if (
-        /^[a-f0-9-]{36}(?:-(?:mic|system|speech|capture))?\.(wav|mp3|m4a|mp4|ogg|webm|flac)$/i.test(
-          file,
-        )
-      )
-        copyFileSync(
-          join(library, "audio", file),
-          join(staging, "audio", file),
-        );
-    mkdirSync(join(staging, "frames"));
-    if (existsSync(join(library, "frames")))
-      for (const file of readdirSync(join(library, "frames")))
-        if (/^[a-f0-9-]{36}\.jpg$/i.test(file))
-          copyFileSync(
-            join(library, "frames", file),
-            join(staging, "frames", file),
-          );
+    writeFileSync(join(staging, "manifest.json"), manifest);
+    for (const folder of ["audio", "frames", "ambient"])
+      mkdirSync(join(staging, folder));
+    bytes = Buffer.byteLength(manifest);
+    for (const [path, source] of files) {
+      const target = join(staging, path);
+      mkdirSync(dirname(target), { recursive: true });
+      copyFileSync(source, target);
+      bytes += lstatSync(target).size;
+      if (bytes > maxBytes) throw new Error(sizeError);
+    }
     await tar.c({ gzip: true, file: destination, cwd: staging }, [
       "manifest.json",
       "library.sqlite",
       "audio",
       "frames",
+      "ambient",
     ]);
+    return { missingAmbient };
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
@@ -79,26 +160,29 @@ export async function stageRestore(archive: string, library: string) {
   let bytes = 0;
   let invalid = "";
   const seen = new Set<string>();
+  const ambient = new Set<string>();
   try {
     await tar.t({
       file: archive,
       onReadEntry(entry) {
-        const p = entry.path.replace(/\/$/, "");
-        if (
-          !["File", "Directory"].includes(entry.type) ||
-          !(
-            /^(manifest\.json|library\.sqlite|audio|frames)$/.test(p) ||
-            /^frames\/[a-f0-9-]{36}\.jpg$/i.test(p) ||
-            /^audio\/[a-f0-9-]{36}(?:-(?:mic|system|speech|capture))?\.(wav|mp3|m4a|mp4|ogg|webm|flac)$/i.test(
-              p,
-            )
-          ) ||
-          seen.has(p)
-        )
-          invalid = "备份包含不安全或重复路径";
+        const p =
+          entry.type === "Directory"
+            ? entry.path.replace(/\/$/, "")
+            : entry.path;
+        const allowed =
+          entry.type === "Directory"
+            ? directory.test(p)
+            : entry.type === "File" &&
+              (p === "manifest.json" ||
+                p === "library.sqlite" ||
+                audioFile.test(p) ||
+                frameFile.test(p) ||
+                ambientFile.test(p));
+        if (!allowed || seen.has(p)) invalid = "备份包含不安全或重复路径";
         seen.add(p);
+        if (ambientFile.test(p)) ambient.add(p);
         bytes += entry.size;
-        if (bytes > 30 * 1024 ** 3) invalid = "备份超过 30 GB 安全上限";
+        if (bytes > maxBytes) invalid = sizeError;
       },
     });
     if (invalid) throw new Error(invalid);
@@ -114,10 +198,20 @@ export async function stageRestore(archive: string, library: string) {
     );
     if (
       manifest.format !== "meeting-recorder" ||
-      ![1, 2, 3].includes(manifest.version)
+      ![1, 2, 3, 4].includes(manifest.version)
     )
       throw new Error("备份版本不兼容");
-    const db = new DatabaseSync(join(staging, "library.sqlite"), {
+    const expected =
+      manifest.version === 4 ? z.array(z.string()).parse(manifest.ambient) : [];
+    if (
+      expected.length !== ambient.size ||
+      new Set(expected).size !== ambient.size ||
+      expected.some((path) => !ambient.has(path))
+    )
+      throw new Error("备份全天记录素材缺失或路径无效");
+    let hasAmbient = false;
+    const path = join(staging, "library.sqlite");
+    const db = new DatabaseSync(path, {
       readOnly: true,
     });
     try {
@@ -144,6 +238,14 @@ export async function stageRestore(archive: string, library: string) {
         "1"
       )
         throw new Error("数据库版本不兼容");
+      hasAmbient = !!db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE name IN ('ambient_sessions','ambient_clips','ambient_frames')",
+        )
+        .get();
+      if (hasAmbient)
+        for (const media of ambientMedia(db)) ambient.delete(media.path);
+      if (ambient.size) throw new Error("备份全天记录素材缺少对应记录");
       validateConversations(db);
       for (const row of db.prepare("SELECT data FROM meetings").all()) {
         const m = z
@@ -261,6 +363,26 @@ export async function stageRestore(archive: string, library: string) {
       }
     } finally {
       db.close();
+    }
+    // Never use an archived machine's storage root, including in legacy backups.
+    if (hasAmbient) {
+      const restored = new DatabaseSync(path);
+      try {
+        restored.exec("BEGIN");
+        const update = restored.prepare(
+          "UPDATE ambient_sessions SET data=? WHERE id=?",
+        );
+        for (const row of restored
+          .prepare("SELECT id,data FROM ambient_sessions")
+          .all()) {
+          const session = JSON.parse(row.data as string);
+          session.settings.storageDirectory = "";
+          update.run(JSON.stringify(session), row.id);
+        }
+        restored.exec("COMMIT");
+      } finally {
+        restored.close();
+      }
     }
     return staging;
   } catch (e) {

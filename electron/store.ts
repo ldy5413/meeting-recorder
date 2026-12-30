@@ -489,16 +489,6 @@ export class Store {
   putAmbientClip(clip: AmbientClip) {
     this.ambientPut("ambient_clips", clip);
   }
-  updateAmbientClipVad(id: string, vad: AmbientClip["vad"]) {
-    const row = this.db
-      .prepare("SELECT data FROM ambient_clips WHERE id=?")
-      .get(id);
-    if (!row) return undefined;
-    const clip = JSON.parse(row.data as string) as AmbientClip;
-    clip.vad = vad;
-    this.ambientPut("ambient_clips", clip);
-    return clip;
-  }
   ambientClips(sessionId?: string, file?: string) {
     return this.ambientAll<AmbientClip>("ambient_clips", sessionId, file);
   }
@@ -809,17 +799,24 @@ export class Store {
   ) {
     this.activeMeeting(id);
     z.array(SegmentSchema).parse(segments);
-    if (new Set(segments.map((s) => s.id)).size !== segments.length)
-      throw new Error("片段 ID 重复");
+    const ids = segments.map((s) => s.id);
+    if (new Set(ids).size !== ids.length) throw new Error("片段 ID 重复");
     const m = this.get<Meeting>("meetings", id);
     if (m.version !== version) throw new Error("转录已更新，请刷新后重试");
     // IDs are globally unique and immutable across human edits; old versions remain addressable.
-    const foreign = new Set(
-      this.all<Meeting>("meetings")
-        .filter((x) => x.id !== id)
-        .flatMap((x) => x.segments.map((s) => s.id)),
-    );
-    if (segments.some((s) => foreign.has(s.id)))
+    if (
+      ids.length &&
+      this.db
+        .prepare(
+          `SELECT 1 FROM (
+             SELECT data FROM meetings WHERE id <> ?
+             UNION ALL SELECT data FROM versions WHERE meeting_id <> ?
+           ) AS source, json_each(source.data, '$.segments') AS segment
+           WHERE json_extract(segment.value, '$.id') IN (SELECT value FROM json_each(?))
+           LIMIT 1`,
+        )
+        .get(id, id, JSON.stringify(ids))
+    )
       throw new Error("片段 ID 与其他会议冲突");
     m.version++;
     const checkpoint = analysisJob && {

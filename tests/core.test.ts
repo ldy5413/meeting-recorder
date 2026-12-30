@@ -180,6 +180,40 @@ test("transcript versions, evidence guards, stale proposals, search and SRT", ()
     store.close();
   }
 });
+test("historical segment IDs stay bound to their original meeting", () => {
+  const { store, meeting } = fixture();
+  try {
+    const original = {
+      id: randomUUID(),
+      start: 0,
+      end: 1,
+      speaker: "s1",
+      text: "原始证据",
+    };
+    store.saveTranscript(meeting.id, 0, [original], {});
+    store.saveTranscript(
+      meeting.id,
+      1,
+      [{ ...original, id: randomUUID() }],
+      {},
+    );
+    const other = store.createMeeting("另一场会议", null);
+    assert.throws(
+      () => store.saveTranscript(other.id, 0, [original], {}),
+      /片段 ID 与其他会议冲突/,
+    );
+    const source = store.resolveEvidence({
+      segmentId: original.id,
+      quote: original.text,
+    });
+    assert.equal(source.meetingId, meeting.id);
+    assert.equal(source.version, 1);
+    store.saveTranscript(meeting.id, 2, [original], {});
+  } finally {
+    store.close();
+  }
+});
+
 test("three meetings: propose, continue, complete and history remain local", () => {
   const { store, project, meeting } = fixture();
   try {

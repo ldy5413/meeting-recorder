@@ -155,19 +155,29 @@ test("context editor, template management and project defaults persist through d
     const page = await app.firstWindow();
     await page.getByRole("button", { name: "服务与备份" }).click();
     await expect(page.getByLabel("模板名称", { exact: true })).toHaveCount(0);
-    await page
-      .getByLabel("最大输出长度（tokens）", { exact: true })
-      .fill("8192");
+    const advanced = page.locator("summary").filter({ hasText: "高级参数" });
+    const outputLimit = page.getByLabel("最大输出长度（tokens）", {
+      exact: true,
+    });
+    const save = page.getByRole("button", { name: "保存配置", exact: true });
+    await expect(outputLimit).toBeHidden();
+    await advanced.click();
+    await outputLimit.fill("1");
+    await advanced.click();
+    await save.click();
+    await expect(outputLimit).toBeVisible();
+    await outputLimit.fill("8192");
     await page
       .getByLabel("Qwen 思考模式（vLLM）", { exact: true })
       .selectOption("disabled");
-    await page.getByRole("button", { name: "保存配置", exact: true }).click();
+    await advanced.click();
+    await save.click();
     await expect(page.getByRole("status")).toHaveText("配置已保存");
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "服务与备份" }).click();
-    await expect(
-      page.getByLabel("最大输出长度（tokens）", { exact: true }),
-    ).toHaveValue("8192");
+    await expect(outputLimit).toBeHidden();
+    await advanced.click();
+    await expect(outputLimit).toHaveValue("8192");
     await expect(
       page.getByLabel("Qwen 思考模式（vLLM）", { exact: true }),
     ).toHaveValue("disabled");
@@ -177,7 +187,7 @@ test("context editor, template management and project defaults persist through d
       .locator(".sidebar")
       .getByRole("button", { name: "分析模板", exact: false })
       .click();
-    await expect(page.getByLabel("分析 Base URL")).toHaveCount(0);
+    await expect(page.getByLabel("分析服务地址")).toHaveCount(0);
     await expect(page.getByLabel("模板名称", { exact: true })).toHaveAttribute(
       "readonly",
       "",

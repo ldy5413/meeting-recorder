@@ -1,0 +1,243 @@
+.settings-layout {
+  align-items: start;
+}
+.settings-layout .settings-nav {
+  padding: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 14px;
+  gap: 3px;
+}
+.settings-layout .settings-nav button {
+  border-radius: 9px;
+  padding-inline: 10px;
+  line-height: 1.45;
+}
+@media (min-width: 981px) {
+  .settings-layout .settings-nav {
+    position: sticky;
+    top: 16px;
+    max-height: calc(100dvh - 110px);
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+}
+.settings-content > .settings-section:last-child {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.settings-content > h2,
+.settings-content > .settings-section > h2,
+.service-settings h2 {
+  margin-bottom: 6px;
+  font-size: 20px;
+  line-height: 1.4;
+}
+.settings-content > h2 + p,
+.settings-content > .settings-section > h2 + p {
+  margin-bottom: 16px;
+}
+.service-settings,
+.settings-content .ambient-settings {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.service-group {
+  border-top: 1px solid var(--border);
+  padding-block: 18px 22px;
+}
+.service-settings form {
+  margin-top: 16px;
+}
+.service-group h3,
+.service-heading,
+.service-heading label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.service-group h3 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+.service-group h3 .icon {
+  color: var(--accent);
+  stroke-width: 1.8;
+}
+.service-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.service-group label,
+.ambient-settings > label.checkbox {
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.service-group label > :is(input:not([type="checkbox"]), select, textarea) {
+  margin-top: 6px;
+}
+.service-group .service-heading label > select {
+  width: auto;
+  margin-top: 0;
+}
+.service-group button,
+.service-group select,
+.service-group input {
+  font-size: 13px;
+}
+.service-group .muted,
+.service-group label small {
+  line-height: 1.65;
+  margin: 6px 0 0;
+}
+.service-fields,
+.service-settings .asr-models {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 18px;
+  margin: 14px 0 0;
+}
+.service-fields .full {
+  grid-column: 1 / -1;
+}
+.service-settings .asr-model {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px 10px;
+  padding: 13px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.service-settings .asr-model span {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.service-settings .asr-model button {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  padding-inline: 10px;
+}
+.service-settings .asr-model :is(progress, small) {
+  grid-column: 1 / -1;
+}
+.service-settings .asr-model progress {
+  height: 7px;
+}
+:is(.service-settings, .ambient-settings) details {
+  margin-top: 12px;
+  border-radius: 10px;
+  background: var(--fg-soft);
+  padding: 0 14px;
+  line-height: 1.65;
+}
+:is(.service-settings, .ambient-settings) details[open] {
+  padding-bottom: 14px;
+}
+:is(.service-settings, .ambient-settings) summary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+:is(.service-settings, .ambient-settings) summary::marker {
+  color: var(--accent);
+}
+:is(.service-settings, .ambient-settings) summary small {
+  margin-inline-start: 12px;
+  font-weight: 400;
+}
+.service-group details .service-fields {
+  margin: 0;
+}
+.service-group details :is(button, .service-fields + p) {
+  margin-top: 12px;
+}
+.service-settings .sharing-scope {
+  margin: 12px 0 0;
+  padding-left: 1.4em;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.service-settings .sharing-scope li + li {
+  margin-top: 5px;
+}
+.service-settings .sharing-scope li::marker {
+  color: var(--accent);
+}
+.service-group label.checkbox,
+.ambient-settings > label.checkbox {
+  cursor: pointer;
+  padding: 8px 0;
+}
+.service-group label.checkbox:has(:disabled),
+.ambient-settings > label.checkbox:has(:disabled) {
+  color: var(--muted);
+  cursor: default;
+}
+.service-save {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13px;
+}
+.service-save [role="status"] {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.service-save button.primary {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+:is(.service-settings, .ambient-settings)
+  :is(input, select, textarea, summary, button) {
+  scroll-margin-bottom: 92px;
+}
+.ambient-settings .ambient-summary {
+  margin: 16px 0 20px;
+}
+.ambient-settings .ambient-summary .form-grid {
+  gap: 8px 16px;
+}
+.ambient-settings .service-group > label:not(.checkbox),
+.ambient-settings .ambient-daily-summary > button,
+.ambient-settings .daily-summary-content {
+  margin-top: 14px;
+}
+.ambient-settings .daily-summary-content ul {
+  padding-left: 1.4em;
+}
+.ambient-settings .service-save {
+  margin-top: 0;
+}
+.ambient-settings .service-save .save-status {
+  order: -1;
+}
+@container (max-width: 565px) {
+  .service-fields,
+  .service-settings .asr-models {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .service-group .service-heading label {
+    flex-wrap: wrap;
+  }
+  :is(.service-settings, .ambient-settings) summary small {
+    display: block;
+    margin-inline-start: 16px;
+  }
+  .service-save {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}

@@ -36,7 +36,6 @@ type Runtime = {
   sessionId: string;
   status: AmbientState["status"];
   audioSeq: number;
-  vad: AmbientClip["vad"];
   screenshotTimer?: ReturnType<typeof setInterval>;
   windowTimer?: ReturnType<typeof setInterval>;
   manual?: boolean;
@@ -74,7 +73,11 @@ export class AmbientService {
     startedAt: null,
     pausedAt: null,
   };
-  private transcriptionTail: Promise<unknown> = Promise.resolve();
+  private transcriptionTail: Promise<void> | undefined;
+
+  get busy() {
+    return !!this.runtime || !!this.transcriptionTail;
+  }
 
   constructor(
     private store: Store,
@@ -88,8 +91,30 @@ export class AmbientService {
     private statusChanged: () => void = () => {},
   ) {}
 
+  private meetingActive = false;
+
   state(): AmbientState {
-    return { ...this.current, activeWindow: this.runtime?.activeWindow };
+    return {
+      ...this.current,
+      activeWindow: this.runtime?.activeWindow,
+      meetingActive: this.meetingActive,
+      resumeAfterMeeting:
+        this.meetingActive &&
+        !!this.runtime &&
+        !this.runtime.manual &&
+        this.runtime.status !== "stopping",
+    };
+  }
+
+  // A meeting temporarily owns the devices without changing the user's manual pause.
+  setMeetingActive(active: boolean) {
+    if (this.meetingActive === active) return;
+    this.meetingActive = active;
+    const runtime = this.runtime;
+    if (active && runtime && !runtime.manual)
+      this.hold(runtime, "paused", true);
+    else if (!active) void this.updateWindow();
+    this.statusChanged();
   }
 
   candidate(): AmbientCandidate | undefined {
@@ -128,7 +153,6 @@ export class AmbientService {
       status: "starting",
       generation: 0,
       audioSeq: 0,
-      vad: "unknown",
     };
     this.runtime = runtime;
     this.current = {
@@ -178,6 +202,7 @@ export class AmbientService {
   }
 
   resume() {
+    if (this.meetingActive) return this.state();
     if (this.runtime) this.runtime.manual = false;
     void this.updateWindow();
     return this.state();
@@ -193,6 +218,7 @@ export class AmbientService {
   private hold(
     runtime: Runtime,
     reason: "paused" | "excluded" | "idle" | "locked",
+    forMeeting = false,
   ) {
     if (runtime.status === "stopping" || runtime.status === reason) return;
     const wasActive = !this.current.pausedAt;
@@ -202,7 +228,7 @@ export class AmbientService {
       runtime.pauseBoundary = {
         at: this.current.pausedAt,
         activity: runtime.activity,
-        discardTail: reason !== "idle",
+        discardTail: reason !== "idle" && !forMeeting,
       };
     else if (runtime.pauseBoundary && reason !== "idle")
       runtime.pauseBoundary.discardTail = true;
@@ -211,7 +237,10 @@ export class AmbientService {
     runtime.status = this.current.status = reason;
     this.candidates.interrupted(this.current.pausedAt);
     this.persistCandidate();
-    this.recordEvent(reason === "paused" ? "pause" : reason);
+    this.recordEvent(
+      reason === "paused" ? "pause" : reason,
+      forMeeting ? "meeting" : undefined,
+    );
     this.statusChanged();
     if (wasActive && runtime.started) this.send({ action: "pause" });
   }
@@ -232,6 +261,7 @@ export class AmbientService {
     startedAt: string,
     endedAt: string,
     data: Uint8Array,
+    vad: AmbientClip["vad"],
   ) {
     const runtime = this.assertActive(sessionId);
     if (seq !== runtime.audioSeq)
@@ -248,7 +278,6 @@ export class AmbientService {
         (boundary.discardTail && endedAt >= boundary.at))
     ) {
       runtime.audioSeq++;
-      runtime.vad = "unknown";
       return;
     }
     if (boundary && endedAt > boundary.at) endedAt = boundary.at;
@@ -264,7 +293,7 @@ export class AmbientService {
       endedAt,
       bytes: data.byteLength,
       sequence: seq,
-      vad: runtime.vad,
+      vad,
       activity: boundary?.activity ?? runtime.activity,
       retained: false,
     };
@@ -275,7 +304,6 @@ export class AmbientService {
       throw error;
     }
     runtime.audioSeq++;
-    runtime.vad = "unknown";
     if (clip.vad === "speech") void this.enqueueTranscript(clip);
     return clip;
   }
@@ -327,57 +355,53 @@ export class AmbientService {
       updatedAt: new Date().toISOString(),
     };
     this.store.putAmbientTranscript(transcript);
-    const run = this.transcriptionTail
+    const run = (this.transcriptionTail ?? Promise.resolve()).then(async () => {
+      if (!this.localAsr) return;
+      transcript.status = "running";
+      transcript.updatedAt = new Date().toISOString();
+      this.store.putAmbientTranscript(transcript);
+      const controller = new AbortController();
+      try {
+        const result = await this.localAsr.run({
+          audio: join(this.audioPath(clip.sessionId), clip.file),
+          language: transcript.language,
+          task: "transcribe",
+          keywords: [],
+          segments: [],
+          speakers: {},
+          signal: controller.signal,
+          progress: () => {},
+          ambient: true,
+        });
+        transcript.segments = result.segments as AmbientTranscript["segments"];
+        transcript.text = transcript.segments
+          .map((segment) => segment.text)
+          .filter(Boolean)
+          .join(" ");
+        transcript.status = "complete";
+        transcript.error = null;
+      } catch (error) {
+        transcript.status = "failed";
+        transcript.error =
+          error instanceof Error ? error.message : String(error);
+      }
+      transcript.updatedAt = new Date().toISOString();
+      this.store.putAmbientTranscript(transcript);
+    });
+    const tail = run
       .catch(() => {})
-      .then(async () => {
-        if (!this.localAsr) return;
-        transcript.status = "running";
-        transcript.updatedAt = new Date().toISOString();
-        this.store.putAmbientTranscript(transcript);
-        const controller = new AbortController();
-        try {
-          const result = await this.localAsr.run({
-            audio: join(this.audioPath(clip.sessionId), clip.file),
-            language: transcript.language,
-            task: "transcribe",
-            keywords: [],
-            segments: [],
-            speakers: {},
-            signal: controller.signal,
-            progress: () => {},
-            ambient: true,
-          });
-          transcript.segments =
-            result.segments as AmbientTranscript["segments"];
-          transcript.text = transcript.segments
-            .map((segment) => segment.text)
-            .filter(Boolean)
-            .join(" ");
-          transcript.status = "complete";
-          transcript.error = null;
-        } catch (error) {
-          transcript.status = "failed";
-          transcript.error =
-            error instanceof Error ? error.message : String(error);
-        }
-        transcript.updatedAt = new Date().toISOString();
-        this.store.putAmbientTranscript(transcript);
+      .finally(() => {
+        if (this.transcriptionTail === tail) this.transcriptionTail = undefined;
       });
-    this.transcriptionTail = run.catch(() => {});
+    this.transcriptionTail = tail;
     return run;
   }
 
   setVad(sessionId: string, vad: AmbientClip["vad"]) {
-    const runtime = this.assertActive(sessionId);
-    runtime.vad = vad;
-    const latest = this.store.ambientClips(sessionId).at(-1);
-    if (latest && latest.vad === "unknown")
-      this.store.updateAmbientClipVad(latest.id, vad);
+    this.assertActive(sessionId);
     if (vad === "speech") {
       this.candidates.speech(new Date().toISOString());
       this.persistCandidate();
-      if (latest && !this.store.ambientTranscriptForClip(latest.id))
-        void this.enqueueTranscript({ ...latest, vad: "speech" });
     }
   }
 
@@ -428,25 +452,33 @@ export class AmbientService {
 
   async confirmCandidate() {
     const candidate = this.candidate();
-    const runtime = this.runtime;
     if (!candidate || !["candidate", "ended"].includes(candidate.status))
       throw new Error("当前没有可确认的会议候选");
     const confirmedAt = new Date();
-    const bufferStart = new Date(confirmedAt.getTime() - 2 * 60 * 1000);
+    const bufferEnd =
+      candidate.status === "ended" && candidate.endedAt
+        ? new Date(candidate.endedAt)
+        : confirmedAt;
+    const bufferStart = new Date(
+      Math.max(
+        Date.parse(candidate.startedAt),
+        bufferEnd.getTime() - 2 * 60 * 1000,
+      ),
+    );
     if (this.runtime) await this.stopAndWait();
     const clips = this.store
       .ambientClips(candidate.sessionId)
       .filter(
         (clip) =>
           Date.parse(clip.endedAt) > bufferStart.getTime() &&
-          Date.parse(clip.startedAt) < confirmedAt.getTime(),
+          Date.parse(clip.startedAt) < bufferEnd.getTime(),
       );
     const frames = this.store
       .ambientFrames(candidate.sessionId)
       .filter(
         (frame) =>
           Date.parse(frame.capturedAt) >= bufferStart.getTime() &&
-          Date.parse(frame.capturedAt) <= confirmedAt.getTime(),
+          Date.parse(frame.capturedAt) <= bufferEnd.getTime(),
       );
     if (!clips.length) throw new Error("候选会议没有可提升的音频片段");
     const meetingAudio = join(this.library(), "audio");
@@ -460,13 +492,15 @@ export class AmbientService {
           endedAt: clip.endedAt,
         })),
         bufferStart,
-        confirmedAt,
+        bufferEnd,
         temporary,
       );
+      if (this.candidate() !== candidate || candidate.meetingId)
+        throw new Error("该候选已关联会议，请刷新后查看。");
       const meeting = this.store.createMeeting(
-        `自动会议 ${confirmedAt.toLocaleString()}`,
+        `自动会议 ${bufferStart.toLocaleString()}`,
         null,
-        confirmedAt.toISOString(),
+        bufferStart.toISOString(),
       );
       const file = `${meeting.id}.wav`;
       renameSync(temporary, join(meetingAudio, file));
@@ -474,7 +508,7 @@ export class AmbientService {
         candidateId: candidate.id,
         sessionId: candidate.sessionId,
         bufferStart: bufferStart.toISOString(),
-        bufferEnd: confirmedAt.toISOString(),
+        bufferEnd: bufferEnd.toISOString(),
         clips: clips.map((clip) => ({
           id: clip.id,
           file: clip.file,
@@ -502,6 +536,7 @@ export class AmbientService {
         confirmedAt.toISOString(),
         bufferStart.toISOString(),
         meeting.id,
+        bufferEnd.toISOString(),
       );
       this.candidates.promote();
       this.persistCandidate();
@@ -595,6 +630,7 @@ export class AmbientService {
     if (
       !runtime ||
       runtime.checking ||
+      this.meetingActive ||
       runtime.manual ||
       runtime.status === "stopping"
     )

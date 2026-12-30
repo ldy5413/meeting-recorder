@@ -21,6 +21,7 @@ export function useRecording(
   refresh: () => Promise<void>,
   setError: (message: string) => void,
   setNotice: (message: string) => void,
+  setMeetingActive: (active: boolean) => Promise<void>,
 ) {
   const [recordState, setRecordState] = useState<
     "idle" | "recording" | "paused" | "saving"
@@ -50,7 +51,7 @@ export function useRecording(
     guard.current = null;
     setRecordState("saving");
     try {
-      await current.stop();
+      await current.stop().finally(releaseDevices);
       if (minutes && current.id) {
         await api.invoke({
           op: "job.start",
@@ -168,14 +169,24 @@ export function useRecording(
       void stop();
   }, [state, recordState]);
 
-  const reset = async () => {
+  const releaseDevices = () =>
+    setMeetingActive(false).catch((error) => setError(error.message));
+  const releasing = useRef(Promise.resolve());
+  const generation = useRef(0);
+  const reset = () => {
+    generation.current++;
     const previous = recorder.current;
     recorder.current = null;
     setCaptureName("");
-    await previous?.dispose();
+    if (previous)
+      releasing.current = previous.dispose().finally(releaseDevices);
+    return releasing.current;
   };
   const prepare = async (options: RecordOptions) => {
-    await reset();
+    const released = reset();
+    const attempt = generation.current;
+    await released;
+    if (generation.current !== attempt) throw new Error(t("已取消设备检查"));
     const failed = (message: string) => {
       if (recorder.current !== current) return;
       setError(message);
@@ -194,12 +205,19 @@ export function useRecording(
       ? new ScreenRecorder(api, setLevels, failed, listen, windowEnded)
       : new Recorder(api, setLevels, failed, listen);
     recorder.current = current;
-    if (current instanceof ScreenRecorder) {
-      setCaptureName(options.sourceName);
-      await current.prepare(options);
-    } else await current.prepare(options.deviceId, options.system);
-    if (recorder.current !== current) throw new Error(t("已取消设备检查"));
-    return current instanceof ScreenRecorder ? current.preview : undefined;
+    try {
+      await setMeetingActive(true);
+      if (recorder.current !== current) throw new Error(t("已取消设备检查"));
+      if (current instanceof ScreenRecorder) {
+        setCaptureName(options.sourceName);
+        await current.prepare(options);
+      } else await current.prepare(options.deviceId, options.system);
+      if (recorder.current !== current) throw new Error(t("已取消设备检查"));
+      return current instanceof ScreenRecorder ? current.preview : undefined;
+    } catch (error) {
+      if (recorder.current === current) await reset();
+      throw error;
+    }
   };
   const start = async (id: string, autoStop: boolean) => {
     const current = recorder.current;

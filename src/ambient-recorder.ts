@@ -66,18 +66,9 @@ export class AmbientRecorder {
       gain.gain.value = 0.5;
       sources.forEach((source) => source.connect(gain));
       gain.connect(this.output);
-      this.speech = await monitorSpeech(context, sources, (speech) => {
-        const next =
-          speech === null ? "unknown" : speech ? "speech" : "silence";
-        if (next === this.vad) return;
-        this.vad = next;
-        if (this.sessionId)
-          void this.bridge.invoke({
-            op: "ambient.audio.vad",
-            sessionId: this.sessionId,
-            vad: next,
-          });
-      });
+      this.speech = await monitorSpeech(context, sources, (speech) =>
+        this.sample(speech),
+      );
       await context.resume();
       await this.bridge.invoke({
         op: "ambient.audio.start",
@@ -97,11 +88,16 @@ export class AmbientRecorder {
     this.paused = true;
     this.speech?.setActive(false);
     const id = this.sessionId;
-    await this.rotate();
-    await this.dispose();
-    await this.pending;
-    this.sessionId = id;
-    this.vad = "unknown";
+    try {
+      await this.rotate();
+    } finally {
+      try {
+        await this.dispose();
+        await this.pending;
+      } finally {
+        this.sessionId = id;
+      }
+    }
   }
 
   async resume() {
@@ -130,6 +126,23 @@ export class AmbientRecorder {
     await this.dispose();
   }
 
+  private sample(speech: boolean | null) {
+    if (
+      this.media?.state !== "recording" ||
+      !this.sessionId ||
+      speech === null ||
+      this.vad === "speech"
+    )
+      return;
+    this.vad = speech ? "speech" : "silence";
+    if (speech)
+      void this.bridge.invoke({
+        op: "ambient.audio.vad",
+        sessionId: this.sessionId,
+        vad: this.vad,
+      });
+  }
+
   private async startSegment() {
     if (this.stopped || !this.sessionId || !this.output) return;
     if (this.media) await this.stopMedia();
@@ -142,6 +155,7 @@ export class AmbientRecorder {
       audioBitsPerSecond: 64_000,
     });
     this.media = media;
+    this.vad = "unknown";
     this.segmentStartedAt = new Date().toISOString();
     media.ondataavailable = ({ data }) => {
       if (!data.size || !this.sessionId || !this.segmentStartedAt) return;
@@ -149,6 +163,7 @@ export class AmbientRecorder {
       const seq = this.seq++;
       const startedAt = this.segmentStartedAt;
       const endedAt = new Date().toISOString();
+      const vad = this.vad;
       this.pending = this.pending
         .then(async () => {
           await this.bridge.invoke({
@@ -157,6 +172,7 @@ export class AmbientRecorder {
             seq,
             startedAt,
             endedAt,
+            vad,
             data: new Uint8Array(await data.arrayBuffer()),
           });
         })
