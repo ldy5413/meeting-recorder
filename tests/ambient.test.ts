@@ -373,6 +373,46 @@ test("ambient transcripts stay separate from meeting records and recover by clip
     assert.equal(store.ambientTranscriptsOnDate("2026-12-20").length, 1);
     assert.equal(store.ambientTranscripts(session.id, "complete").length, 1);
     assert.equal(store.ambientTranscripts(session.id, "failed").length, 0);
+    assert.equal(store.ambientSummary(session.id).transcriptCount, 1);
+    assert.equal(store.ambientSummary(randomUUID()).transcriptCount, 0);
+    const recorded = {
+      id: clipId,
+      sessionId: session.id,
+      file: "0.webm",
+      startedAt: transcript.startedAt,
+      endedAt: transcript.endedAt,
+      bytes: 50,
+      sequence: 0,
+      vad: "speech" as const,
+      retained: false,
+    };
+    const missing = {
+      ...recorded,
+      id: randomUUID(),
+      sequence: 1,
+      file: "1.webm",
+    };
+    store.putAmbientClip(recorded);
+    store.putAmbientClip(missing);
+    store.putAmbientClip({
+      ...recorded,
+      id: randomUUID(),
+      sequence: 2,
+      file: "2.webm",
+      vad: "silence",
+    });
+    assert.deepEqual(store.pendingAmbientAudio(), {
+      missing: [missing],
+      pending: [],
+    });
+    for (const status of ["running", "queued"] as const) {
+      const queued = { ...transcript, status };
+      store.putAmbientTranscript(queued);
+      assert.deepEqual(store.pendingAmbientAudio(), {
+        missing: [missing],
+        pending: [{ clip: recorded, transcript: queued }],
+      });
+    }
   } finally {
     store.close();
   }

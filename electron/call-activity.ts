@@ -1,9 +1,5 @@
-import { spawn } from "node:child_process";
-import { join } from "node:path";
-import { createInterface } from "node:readline";
-import { windowsCallAudio } from "./windows-call-audio";
+import { watchWindowsCallAudio } from "./windows-call-audio";
 
-const pollMs = 5_000;
 const timeoutMs = 10_000;
 
 /** A two-way audio session ending is a hint, never an instruction to stop. */
@@ -79,71 +75,21 @@ export class MeetingCallTracker {
   }
 }
 
-/** One local probe per enabled recording. Closing the parent pipe also exits it. */
 export function watchMeetingCalls(
   onCallEnded: () => void,
   onCallResumed: () => void = () => {},
   onCallStarted: () => void = () => {},
   onCallLost: () => void = () => {},
 ): () => void {
-  if (process.platform !== "win32" || !process.env.SystemRoot) return () => {};
-  const shell = join(
-    process.env.SystemRoot,
-    "System32/WindowsPowerShell/v1.0/powershell.exe",
-  );
+  if (process.platform !== "win32") return () => {};
   const tracker = new MeetingCallTracker(
     onCallEnded,
     onCallResumed,
     onCallStarted,
     onCallLost,
   );
-  let child;
-  try {
-    child = spawn(
-      shell,
-      [
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-Mta",
-        "-Command",
-        windowsCallAudio,
-      ],
-      { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] },
-    );
-  } catch {
-    return () => {};
-  }
-  const lines = createInterface({ input: child.stdout });
-  let closed = false;
-  let timer: NodeJS.Timeout;
-  const close = () => {
-    if (closed) return;
-    closed = true;
-    clearTimeout(timer);
-    lines.close();
-    child.stdin.end();
-    if (child.pid && child.exitCode === null) child.kill();
-  };
-  const lost = () => {
-    if (closed) return;
-    close();
-    tracker.reset();
-  };
-  const poll = () => {
-    timer = setTimeout(lost, timeoutMs);
-    child.stdin.write("sample\n");
-  };
-  child.on("error", lost);
-  child.once("exit", lost);
-  child.stdin.on("error", lost);
-  lines.on("error", lost);
-  lines.on("line", (line) => {
-    if (closed) return;
-    clearTimeout(timer);
-    tracker.sample(line, Date.now());
-    if (!closed) timer = setTimeout(poll, pollMs);
-  });
-  poll();
-  return close;
+  return watchWindowsCallAudio(
+    (line) => tracker.sample(line, Date.now()),
+    () => tracker.reset(),
+  );
 }

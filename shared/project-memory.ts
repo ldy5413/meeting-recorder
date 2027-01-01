@@ -1,14 +1,16 @@
 import { analysisIsStale } from "./minutes";
 import type {
-  Analysis,
+  MemoryAnalysis,
   Claim,
-  Meeting,
+  MemoryMeeting,
   RecordItem,
   State,
   VisualFrame,
 } from "./types";
 
-type Library = Pick<State, "meetings" | "records" | "projects">;
+type Library = Pick<State, "records" | "projects"> & {
+  meetings: MemoryMeeting[];
+};
 export type Source = { meetingId: string; analysisId: string; index: number };
 export type MemoryEvent = RecordItem["history"][number] & {
   key: string;
@@ -35,14 +37,14 @@ export interface MemoryItem {
   conflict: boolean;
   quiet: boolean;
 }
-export const meetingDate = (m: Meeting) => m.occurredAt ?? m.created;
-export function currentAnalysis(m: Meeting) {
+export const meetingDate = (m: MemoryMeeting) => m.occurredAt ?? m.created;
+export function currentAnalysis(m: MemoryMeeting) {
   const a = m.analyses.at(-1);
   return !m.deletedAt && a && !analysisIsStale(m, a) ? a : undefined;
 }
 // A synthesis correction can change the meaning or scope of an action. Its
 // original change, owner and due fields no longer have reliable support.
-export function hasReview(a: Analysis, index: number) {
+export function hasReview(a: MemoryAnalysis, index: number) {
   return (
     a.minutes?.at(-1)?.resolutions?.some((r) => r.sourceIndex === index) ??
     false
@@ -55,7 +57,7 @@ const title = (s: string) =>
     .replace(/[。.]$/, "");
 // Give legacy claims targetable UUIDs without rewriting the library. Reuse an
 // earlier analysis identity only for an unambiguous match on the same source.
-function claimId(m: Meeting, a: Analysis, index: number) {
+function claimId(m: MemoryMeeting, a: MemoryAnalysis, index: number) {
   const c = a.claims[index];
   const segment = c.evidence.find((e) => e.segmentId)?.segmentId;
   for (const prev of m.analyses) {

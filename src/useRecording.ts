@@ -12,7 +12,10 @@ import { ScreenRecorder } from "./screen-recorder";
 import { RecordingGuard } from "./recording-guard";
 
 function hasAudio(recorder: Recorder | ScreenRecorder) {
-  return recorder.streams.some((stream) => stream.getAudioTracks().length > 0);
+  return (
+    (recorder instanceof Recorder && !!recorder.inputToken) ||
+    recorder.streams.some((stream) => stream.getAudioTracks().length > 0)
+  );
 }
 
 export function useRecording(
@@ -211,7 +214,12 @@ export function useRecording(
       if (current instanceof ScreenRecorder) {
         setCaptureName(options.sourceName);
         await current.prepare(options);
-      } else await current.prepare(options.deviceId, options.system);
+      } else
+        await current.prepare(
+          options.deviceId,
+          options.system,
+          options.microphone,
+        );
       if (recorder.current !== current) throw new Error(t("已取消设备检查"));
       return current instanceof ScreenRecorder ? current.preview : undefined;
     } catch (error) {
@@ -224,6 +232,7 @@ export function useRecording(
     if (!current) throw new Error(t("设备检查已结束，请重新检查"));
     try {
       await current.start(id);
+      if (recorder.current !== current || current.stopping) return;
     } catch (error) {
       if (recorder.current === current) await reset();
       throw error;

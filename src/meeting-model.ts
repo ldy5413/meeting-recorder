@@ -1,22 +1,26 @@
 import { localizeMessage, t } from "./i18n";
-import { checkedBrief, hasBasicMinutes } from "../shared/basic-minutes";
-import { currentMinutes } from "../shared/minutes";
-import type { Job, Meeting, State } from "../shared/types";
+import {
+  checkedBrief,
+  hasBasicMinutes,
+  minutesKind,
+} from "../shared/basic-minutes";
+import type { Job, Meeting, MeetingListItem, State } from "../shared/types";
 
-export const durationOf = (meeting: Meeting) =>
-  meeting.segments.reduce((end, segment) => Math.max(end, segment.end), 0);
 export const formatTime = (seconds: number) =>
   `${Math.floor(seconds / 60)
     .toString()
     .padStart(2, "0")}:${Math.floor(seconds % 60)
     .toString()
     .padStart(2, "0")}`;
-export const inProject = (meeting: Meeting, project: string) =>
+export const inProject = (meeting: MeetingListItem, project: string) =>
   !project ||
   (project === "unassigned"
     ? !meeting.projectId
     : meeting.projectId === project);
-export function meetingStatus(meeting: Meeting, jobs: State["jobs"]) {
+export function meetingStatus(
+  meeting: Meeting | MeetingListItem,
+  jobs: State["jobs"],
+) {
   if (meeting.status === "recording")
     return { text: t("录制中"), tone: "pending" };
   if (meeting.capture?.status === "finalizing")
@@ -37,17 +41,20 @@ export function meetingStatus(meeting: Meeting, jobs: State["jobs"]) {
             : t("处理中"),
       tone: "pending",
     };
-  const minutes = currentMinutes(meeting);
-  if (minutes?.resolutions?.some((r) => r.status === "pending"))
-    return { text: t("纪要待确认"), tone: "pending" };
-  if (minutes) return { text: t("已有纪要"), tone: "ready" };
-  if (checkedBrief(meeting, meeting.analyses.at(-1), tasks))
-    return { text: t("精简版纪要"), tone: "ready" };
-  if (hasBasicMinutes(meeting, meeting.analyses.at(-1)))
-    return { text: t("基础版纪要"), tone: "ready" };
+  const kind =
+    "segmentCount" in meeting
+      ? meeting.minutesKind
+      : minutesKind(meeting, tasks);
+  if (kind === "pending") return { text: t("纪要待确认"), tone: "pending" };
+  if (kind === "ready") return { text: t("已有纪要"), tone: "ready" };
+  if (kind === "brief") return { text: t("精简版纪要"), tone: "ready" };
+  if (kind === "basic") return { text: t("基础版纪要"), tone: "ready" };
   if (meeting.status === "interrupted")
     return { text: t("录制曾中断"), tone: "pending" };
-  if (meeting.segments.length) return { text: t("已有转录"), tone: "ready" };
+  if (
+    "segmentCount" in meeting ? meeting.segmentCount : meeting.segments.length
+  )
+    return { text: t("已有转录"), tone: "ready" };
   if (tasks.at(-1)?.status === "failed")
     return {
       text: meeting.audio ? t("录制已保存") : t("处理失败"),

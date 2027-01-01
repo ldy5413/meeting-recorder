@@ -12,8 +12,7 @@ export type ActivityKind =
   | "still"
   | "unknown"
   | "meeting"
-  | "candidate"
-  | "error";
+  | "candidate";
 export interface Activity {
   id: string;
   kind: ActivityKind;
@@ -81,6 +80,8 @@ export function activityCalendar(blocks: Block[]): Activity[] {
       continue;
     }
     if (event) {
+      // Diagnostics are not activity boundaries, even if a screenshot failed.
+      if (event.kind === "error") continue;
       if (event.kind === "resume" || event.kind === "included") {
         if (previous) previous.evidence.push(block);
         previous = undefined;

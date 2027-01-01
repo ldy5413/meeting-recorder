@@ -76,7 +76,10 @@ export function validateMinutes(
   return content;
 }
 
-export function analysisIsStale(meeting: Meeting, analysis: Analysis) {
+export function analysisIsStale(
+  meeting: { version: number; video?: { revision: number } },
+  analysis: Pick<Analysis, "version" | "visual">,
+) {
   return (
     analysis.version !== meeting.version ||
     !!(analysis.visual && analysis.visual.revision !== meeting.video?.revision)

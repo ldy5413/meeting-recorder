@@ -54,7 +54,7 @@ function context(items: Activity[]) {
   let excerpt: string | undefined;
   for (const a of items) {
     if (a.kind !== "active" && a.kind !== "call") {
-      if (a.kind !== "quiet" && a.kind !== "candidate")
+      if (a.kind !== "quiet" && a.kind !== "idle" && a.kind !== "candidate")
         add(kinds, a.kind, a.end - a.start);
       continue;
     }
@@ -102,6 +102,13 @@ type Run = { key: string; items: Activity[]; start: number; end: number };
 function append(target: Run, next: Run) {
   target.items.push(...next.items);
   target.end = Math.max(target.end, next.end);
+}
+
+function canJoinIdle(group: Run) {
+  return (
+    group.key !== "idle" &&
+    !group.items.some((a) => a.kind === "meeting" || a.kind === "candidate")
+  );
 }
 
 // Only split when a different task lasts, not at a wall-clock quarter hour.
@@ -163,7 +170,31 @@ export function activityEvents(activities: Activity[]): ActivityEvent[] {
     });
   }
   function flush() {
-    for (const group of partition(runs)) emit(group);
+    // Group work before joining across idle, so idle time cannot make a short
+    // task pass the 15-minute threshold or change the identity of a meeting.
+    const groups: Run[] = [];
+    let start = 0;
+    for (let i = 0; i <= runs.length; i++) {
+      if (i < runs.length && runs[i].key !== "idle") continue;
+      const work = partition(runs.slice(start, i));
+      const left = groups.at(-1);
+      if (start > 0) {
+        const idle = runs[start - 1];
+        if (
+          left &&
+          work.length &&
+          idle.end - idle.start < minimum &&
+          canJoinIdle(left) &&
+          canJoinIdle(work[0])
+        ) {
+          append(left, idle);
+          append(left, work.shift()!);
+        } else groups.push(idle);
+      }
+      groups.push(...work);
+      start = i + 1;
+    }
+    for (const group of groups) emit(group);
     runs = [];
     session = undefined;
   }
@@ -172,11 +203,15 @@ export function activityEvents(activities: Activity[]): ActivityEvent[] {
     const source =
       first.audio?.sessionId ??
       first.frame?.sessionId ??
+      first.event?.sessionId ??
       first.candidate?.sessionId;
     const next = { key: task(a), start: a.start, end: a.end, items: [a] };
     if (
-      (a.kind === "quiet" && a.end - a.start >= minimum) ||
-      !["active", "call", "quiet", "meeting", "candidate"].includes(a.kind)
+      ((a.kind === "quiet" || a.kind === "idle") &&
+        a.end - a.start >= minimum) ||
+      !["active", "call", "quiet", "idle", "meeting", "candidate"].includes(
+        a.kind,
+      )
     ) {
       flush();
       emit(next);
@@ -186,7 +221,10 @@ export function activityEvents(activities: Activity[]): ActivityEvent[] {
     if (
       last &&
       (a.start - last.end >= 15_000 ||
-        (session && source && session !== source))
+        (session && source && session !== source) ||
+        (a.kind === "idle" && !canJoinIdle(last)) ||
+        (last.key === "idle" &&
+          (a.kind === "meeting" || a.kind === "candidate")))
     ) {
       flush();
       last = undefined;

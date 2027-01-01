@@ -1,4 +1,4 @@
-import { t as tr } from "./i18n";
+import { localizeMessage, t as tr } from "./i18n";
 import type { Bridge } from "../shared/types";
 import {
   monitorSpeech,
@@ -16,6 +16,8 @@ export class Recorder {
   closed = false;
   stopping = false;
   paused = false;
+  inputToken?: string;
+  private meterTimer?: ReturnType<typeof setTimeout>;
   private speech?: SpeechMonitor;
   private stopPromise?: Promise<void>;
   acks = new Map<string, () => void>();
@@ -25,8 +27,28 @@ export class Recorder {
     private failure: (message: string) => void,
     private onSpeech?: SpeechListener,
   ) {}
-  async prepare(deviceId: string, system: boolean) {
+  async prepare(deviceId: string, system: boolean, microphone: boolean) {
     try {
+      if (
+        this.bridge.supportsMeetingInput &&
+        microphone &&
+        system &&
+        !deviceId
+      ) {
+        const token = await this.bridge.invoke({
+          op: "record.input.prepare",
+          screen: false,
+          microphone,
+          system,
+          deviceId: "",
+        });
+        if (this.closed) throw new Error(tr("已取消设备检查"));
+        if (token) {
+          this.inputToken = token;
+          void this.readInput(token);
+          return;
+        }
+      }
       const mic = await navigator.mediaDevices.getUserMedia({
         audio: {
           deviceId: deviceId ? { exact: deviceId } : undefined,
@@ -122,9 +144,38 @@ export class Recorder {
       throw e;
     }
   }
+  private async readInput(token: string) {
+    try {
+      const { levels, speech } = await this.bridge.invoke({
+        op: "record.input.read",
+        token,
+      });
+      if (this.closed || this.stopping) return;
+      this.levels(levels);
+      if (this.id && !this.paused && speech !== undefined)
+        this.onSpeech?.(speech);
+      this.meterTimer = setTimeout(() => void this.readInput(token), 100);
+    } catch (error) {
+      if (!this.closed && !this.stopping)
+        this.fail(localizeMessage((error as Error).message));
+    }
+  }
   async start(id: string) {
     if (this.closed || this.stopping)
       throw new Error(tr("设备检查已结束，请重新检查"));
+    if (this.inputToken) {
+      this.pending = this.bridge
+        .invoke({
+          op: "record.start",
+          id,
+          sampleRate: 48000,
+          inputToken: this.inputToken,
+        })
+        .then(() => {
+          this.id = id;
+        });
+      return this.pending;
+    }
     await this.bridge.invoke({
       op: "record.start",
       id,
@@ -135,6 +186,13 @@ export class Recorder {
     this.speech?.setActive(true);
   }
   async active(value: boolean) {
+    if (this.inputToken) {
+      const token = this.inputToken;
+      this.pending = this.pending.then(() =>
+        this.bridge.invoke({ op: "record.input.pause", token, paused: !value }),
+      );
+      return this.pending;
+    }
     const token = crypto.randomUUID();
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -155,7 +213,7 @@ export class Recorder {
     this.paused = true;
   }
   async resume() {
-    await this.context.resume();
+    if (!this.inputToken) await this.context.resume();
     await this.active(true);
     this.paused = false;
     this.speech?.setActive(true);
@@ -172,15 +230,17 @@ export class Recorder {
     this.speech?.setActive(false);
     let interrupted = true;
     try {
-      if (this.node) await this.active(false);
+      if (this.inputToken) await this.pending;
+      else if (this.node) await this.active(false);
       interrupted = false;
     } finally {
       try {
-        await this.pending;
+        if (!this.inputToken) await this.pending;
         if (this.id)
           await this.bridge.invoke({
             op: "record.stop",
             id: this.id,
+            ...(this.inputToken && { inputToken: this.inputToken }),
             interrupted,
           });
       } finally {
@@ -191,6 +251,7 @@ export class Recorder {
   async dispose() {
     if (this.closed) return;
     this.closed = true;
+    clearTimeout(this.meterTimer);
     this.speech?.dispose();
     for (const s of this.streams)
       for (const t of s.getTracks()) {

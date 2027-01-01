@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MeetingCallTracker } from "../electron/call-activity";
-import { windowsCallAudio } from "../electron/windows-call-audio";
+import { parseActiveWindow } from "../electron/windows-active-window";
+import { watchWindowsCallAudio } from "../electron/windows-call-audio";
 
 function monitor(onStarted?: () => void) {
   const events: string[] = [];
@@ -42,10 +43,110 @@ test("one hint per sustained two-way call followed by a stable release", () => {
   }
 });
 
-test("the Windows probe recognizes VooV as Tencent Meeting", () => {
-  assert.ok(
-    /\{\s*"wemeetapp",\s*"VooVMeetingApp"\s*\}/i.test(windowsCallAudio),
+test("foreground evidence requires a process and a string title", () => {
+  for (const value of [
+    null,
+    "text",
+    { process: " ", title: "ignored" },
+    { process: "app" },
+    { process: "app", title: 42 },
+  ])
+    assert.equal(parseActiveWindow(value), undefined);
+  assert.deepEqual(
+    parseActiveWindow({ process: " app ", title: " 会议 \nignored", id: 1 }),
+    { process: "app", title: "会议" },
   );
+  assert.deepEqual(parseActiveWindow({ process: "app", title: "" }), {
+    process: "app",
+    title: "",
+  });
+});
+
+test("polls do not overlap and stopping ignores in-flight results", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const samples: string[] = [];
+  let respond!: (value: string) => void;
+  let requests = 0;
+  const stop = watchWindowsCallAudio(
+    (line) => samples.push(line),
+    () => samples.push("reset"),
+    () => {
+      requests++;
+      return new Promise<string>((resolve) => (respond = resolve));
+    },
+  );
+  t.after(stop);
+  t.mock.timers.tick(8_000);
+  assert.equal(requests, 1);
+  respond("7 4 4");
+  await Promise.resolve();
+  t.mock.timers.tick(4_999);
+  assert.equal(requests, 1);
+  t.mock.timers.tick(1);
+  assert.equal(requests, 2);
+  stop();
+  respond("7 0 0");
+  await Promise.resolve();
+  t.mock.timers.tick(10_000);
+  assert.equal(requests, 2);
+  assert.deepEqual(samples, ["7 4 4"]);
+});
+
+test("stopping cannot hide a device change from another watcher", async (t) => {
+  const events: string[] = [];
+  const stop = watchWindowsCallAudio(
+    () => {},
+    () => events.push("stopped"),
+    async () => "-",
+  );
+  const stopOther = watchWindowsCallAudio(
+    () => {},
+    () => events.push("live"),
+    async () => "7 0 0",
+  );
+  t.after(stopOther);
+  stop();
+  await Promise.resolve();
+  assert.deepEqual(events, ["live"]);
+});
+
+test("unknown and transport loss reset both watchers before retry", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const events: string[] = [];
+  let requests = 0;
+  const stop = watchWindowsCallAudio(
+    (line) => events.push(line),
+    () => events.push("reset"),
+    async () => {
+      if (++requests === 1) return "-";
+      if (requests === 2) throw new Error("timeout");
+      return "1 1 1";
+    },
+  );
+  t.after(stop);
+  const stopOther = watchWindowsCallAudio(
+    () => {},
+    () => events.push("other reset"),
+    async () => "7 0 0",
+  );
+  t.after(stopOther);
+  await Promise.resolve();
+  assert.deepEqual(events, ["reset", "other reset"]);
+  t.mock.timers.tick(5_000);
+  await Promise.resolve();
+  stopOther();
+  t.mock.timers.tick(5_000);
+  await Promise.resolve();
+  assert.deepEqual(events, [
+    "reset",
+    "other reset",
+    "reset",
+    "other reset",
+    "1 1 1",
+  ]);
+  stop();
+  t.mock.timers.tick(5_000);
+  assert.equal(requests, 3);
 });
 
 test("sustained two-way activity reports a call start once", () => {

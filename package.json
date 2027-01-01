@@ -1,6 +1,6 @@
 {
   "name": "meeting-recorder",
-  "version": "0.3.11",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "Local-first meeting recorder and evidence-linked analysis",
@@ -59,6 +59,14 @@
     "win": {
       "icon": "build/icon.ico",
       "extraResources": [
+        {
+          "from": ".local/bundled/meeting-capture.exe",
+          "to": "meeting-capture.exe"
+        },
+        {
+          "from": ".local/bundled/native-licenses.txt",
+          "to": "native-licenses.txt"
+        },
         {
           "from": ".local/bundled/local-asr",
           "to": "local-asr",

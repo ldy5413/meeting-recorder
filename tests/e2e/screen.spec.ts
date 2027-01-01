@@ -161,7 +161,10 @@ test("quiet screen recording opens a reminder even without mini controls and fin
       .toBeGreaterThan(3);
   } finally {
     await app.evaluate(({ BrowserWindow, dialog }) => {
-      dialog.showMessageBoxSync = () => 1;
+      dialog.showMessageBox = async () => ({
+        response: 1,
+        checkboxChecked: false,
+      });
       BrowserWindow.getAllWindows()
         .find((w) => w.getTitle() === "Recovery fixture")
         ?.destroy();
@@ -327,7 +330,10 @@ test("save and exit flushes the encoder before quitting", async () => {
     app.process().once("exit", () => resolve()),
   );
   await app.evaluate(({ BrowserWindow, dialog }) => {
-    dialog.showMessageBoxSync = () => 1;
+    dialog.showMessageBox = async () => ({
+      response: 1,
+      checkboxChecked: false,
+    });
     BrowserWindow.getAllWindows()
       .find((w) => w.webContents.getURL().endsWith("/index.html"))!
       .close();

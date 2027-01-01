@@ -53,6 +53,28 @@ function fixture(t: TestContext) {
   return { root, store, service, release, id, at };
 }
 
+test("a manual pause survives an interrupted session until explicit restart", (t) => {
+  const { service, id } = fixture(t);
+  service.pause();
+  service.audioError(id, "synthetic failure");
+  assert.equal(service.state().sessionId, null);
+  assert.equal(service.manuallyPaused, true);
+  service.start();
+  assert.equal(service.manuallyPaused, false);
+});
+
+test("a privacy boundary rejects overlapping PCM even if its calendar end is earlier", (t) => {
+  const { service, store, id, at } = fixture(t);
+  const start = Number(process.hrtime.bigint()) / 1e6 - 5000;
+  service.pause();
+  service.appendAudio(id, 0, at(0), at(1000), Buffer.from([1]), "speech", {
+    start,
+    end: Number(process.hrtime.bigint()) / 1e6 + 5000,
+  });
+  assert.equal(store.ambientClips(id).length, 0);
+  assert.equal(store.ambientTranscripts(id).length, 0);
+});
+
 test("stopping capture during a meeting cancels automatic resume", (t) => {
   const { service } = fixture(t);
   service.setMeetingActive(true);
@@ -92,6 +114,15 @@ test("only chunks containing speech queue ASR and pending work blocks maintenanc
     [clips[1].id, clips[2].id].sort(),
   );
   assert.equal(service.busy, true);
+  assert.deepEqual(service.summary(), {
+    sessionId: id,
+    audioClipCount: 4,
+    screenshotCount: 0,
+    transcriptCount: 0,
+    totalBytes: 4,
+    lastAudioAt: at(4000),
+    lastScreenshotAt: null,
+  });
   release();
   await service["transcriptionTail"];
   assert.equal(service.busy, false);

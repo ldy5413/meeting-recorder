@@ -6,6 +6,11 @@ module.exports = async function beforePack(context) {
   if (context.electronPlatformName !== "win32") return;
   const root = context.packager.projectDir;
   const bundle = path.join(root, ".local/bundled");
+  const capture = fs.statSync(path.join(bundle, "meeting-capture.exe"), {
+    throwIfNoEntry: false,
+  });
+  if (!capture?.isFile() || !capture.size)
+    throw new Error("Missing or empty meeting-capture.exe. Run npm run build.");
   for (const file of [
     "local-asr/worker/meeting-asr.exe",
     "local-asr/model-catalog.json",

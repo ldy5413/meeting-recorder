@@ -27,6 +27,9 @@ import type {
   Bridge,
   Analysis,
   MeetingMinutes,
+  LiveState,
+  MeetingListItem,
+  MemoryMeeting,
   State,
   Meeting,
   Request,
@@ -215,7 +218,7 @@ function App() {
   useEffect(() => {
     document.getElementById("main-content")?.scrollTo({ top: 0 });
   }, [page, selected, settingsTab]);
-  const refreshGeneration = useRef(0);
+  const refreshing = useRef<Promise<State | LiveState> | null>(null);
   const navigationGeneration = useRef(0);
   const pendingRequests = useRef(0);
   const navigate = (next: Page) => {
@@ -225,10 +228,11 @@ function App() {
     setError("");
     setNotice("");
   };
-  const openMeeting = (m: Meeting) => {
+  const openMeeting = (m: MeetingListItem | MemoryMeeting | Meeting) => {
     navigate("meeting");
     setSelected(m.id);
-    setTab(m.analyses.length ? "analysis" : "transcript");
+    const analyzed = "hasAnalysis" in m ? m.hasAnalysis : m.analyses.length;
+    setTab(analyzed ? "analysis" : "transcript");
     setFocus("");
     setCitation(null);
     setFrameCitation(null);
@@ -281,30 +285,72 @@ function App() {
   } | null>(null);
   const player = useRef<HTMLAudioElement | HTMLVideoElement>(null),
     modalOpener = useRef<HTMLElement | null>(null);
-  const held = useRef("");
+  const view =
+    page === "meeting" && selected
+      ? selected
+      : page === "tracking"
+        ? "tracking"
+        : page === "settings" && settingsTab === "ambient"
+          ? "capture-settings"
+          : "library";
+  const projectId =
+    view === "tracking" && project && project !== "unassigned"
+      ? project
+      : undefined;
+  const requestedView = useRef({ view, projectId });
+  const held = useRef<State | null>(null);
   const refresh = async () => {
-    const generation = ++refreshGeneration.current;
-    const s = (await api.invoke({ op: "state" })) as State;
-    if (generation === refreshGeneration.current) {
-      held.current = s.revision;
-      setUiLanguage(s.settings.uiLanguage, s.systemLocale);
-      setState(s);
+    const current = held.current;
+    const request: Promise<State | LiveState> = api.invoke({
+      op: "state",
+      ...requestedView.current,
+      loadView:
+        current?.pageData.view !== requestedView.current.view ||
+        current.pageData.projectId !== requestedView.current.projectId,
+      revision: current?.revision,
+      summaryRevision: current?.summaryRevision,
+    });
+    refreshing.current = request;
+    let next: State | LiveState;
+    try {
+      next = await request;
+      if (refreshing.current !== request) return;
+    } finally {
+      if (refreshing.current === request) refreshing.current = null;
     }
+    if ("meetings" in next) {
+      setUiLanguage(next.settings.uiLanguage, next.systemLocale);
+      held.current = next;
+    } else if (current) {
+      const sameDaySummary = current.summaryRevision === next.summaryRevision;
+      if (
+        !next.pageData &&
+        sameDaySummary &&
+        JSON.stringify(current.ambient) === JSON.stringify(next.ambient) &&
+        JSON.stringify(current.ambientCandidate) ===
+          JSON.stringify(next.ambientCandidate)
+      )
+        return;
+      held.current = {
+        ...current,
+        ...next,
+        pageData: next.pageData ?? current.pageData,
+        ambientCandidate: next.ambientCandidate,
+        ambientDailySummary: sameDaySummary
+          ? current.ambientDailySummary
+          : next.ambientDailySummary,
+      };
+    }
+    setState(held.current);
   };
-  useEffect(() => {
+  React.useLayoutEffect(() => {
+    requestedView.current = { view, projectId };
     void refresh().catch((e) => setError(e.message));
-    // State grows with the library; reload it only when the main process
-    // reports a change since the revision this window holds.
-    const timer = setInterval(
-      () =>
-        void api
-          .invoke({ op: "state.changed", revision: held.current })
-          .then((changed: boolean) => {
-            if (changed) return refresh();
-          })
-          .catch(() => {}),
-      2500,
-    );
+  }, [view, projectId]);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!refreshing.current) void refresh().catch(() => {});
+    }, 2500);
     return () => clearInterval(timer);
   }, []);
   const setMeetingActive = useAmbientRecording(api, setError);
@@ -326,6 +372,7 @@ function App() {
     if (!modal) return;
     const previous =
       modalOpener.current ?? (document.activeElement as HTMLElement | null);
+    modalOpener.current = null;
     const dialog = document.querySelector<HTMLElement>(".modal");
     dialog?.focus();
     const keyboard = (event: KeyboardEvent) => {
@@ -348,7 +395,11 @@ function App() {
       });
     };
   }, [modal]);
-  const meeting = state?.meetings.find((m) => m.id === selected) ?? null;
+  const selectedRow = state?.meetings.find((m) => m.id === selected);
+  const meeting =
+    page === "meeting" && state?.pageData.view === selected
+      ? (state.pageData.detail ?? null)
+      : null;
   const [analysisId, setAnalysisId] = useState("");
   const [minutesId, setMinutesId] = useState("");
   const analysis =
@@ -438,6 +489,7 @@ function App() {
     if (
       r.op === "ambient.timeline.get" ||
       r.op === "ambient.summary" ||
+      r.op === "ambient.errors.get" ||
       r.op === "ambient.range.preview"
     )
       return api.invoke(r);
@@ -546,15 +598,20 @@ function App() {
       ))}
     </div>
   );
+  const activeMeetings = React.useMemo(
+    () => state?.meetings.filter((m) => !m.deletedAt) ?? [],
+    [state?.meetings],
+  );
   if (!state)
     return <div className="loading">{error || t("正在打开本地会议库…")}</div>;
   const activeState = {
     ...state,
-    meetings: state.meetings.filter((m) => !m.deletedAt),
+    meetings: activeMeetings,
   };
-  const proposalMeeting = state.meetings.find(
-    (m) => m.id === proposal?.meetingId,
-  );
+  const proposalMeeting =
+    meeting?.id === proposal?.meetingId
+      ? meeting
+      : state.pageData.memory?.find((m) => m.id === proposal?.meetingId);
   const proposalAnalysis = proposalMeeting?.analyses.find(
     (a) => a.id === proposal?.analysisId,
   );
@@ -819,24 +876,29 @@ function App() {
               />
             </Suspense>
           )}
-          {page === "tracking" && (
-            <ProjectTracking
-              key={project}
-              run={run}
-              open={openMeeting}
-              library={() => {
-                setFilter("");
-                navigate("library");
-              }}
-              ask={() => navigate("ask")}
-              state={activeState}
-              project={project === "unassigned" ? "" : project}
-              setProject={setProject}
-              refs={refs}
-              review={review}
-              defaults={() => setModal("defaults")}
-            />
+          {view !== state.pageData.view && view !== "library" && !error && (
+            <p role="status">{t("加载中")}</p>
           )}
+          {page === "tracking" &&
+            state.pageData.memory &&
+            state.pageData.projectId === projectId && (
+              <ProjectTracking
+                key={project}
+                run={run}
+                open={openMeeting}
+                library={() => {
+                  setFilter("");
+                  navigate("library");
+                }}
+                ask={() => navigate("ask")}
+                state={activeState}
+                project={project === "unassigned" ? "" : project}
+                setProject={setProject}
+                refs={refs}
+                review={review}
+                defaults={() => setModal("defaults")}
+              />
+            )}
           {page === "ask" && (
             <MeetingAsk
               key={`${selected}-${project}`}
@@ -844,8 +906,8 @@ function App() {
               initialScope={
                 project && project !== "unassigned"
                   ? `project:${project}`
-                  : meeting && !meeting.deletedAt
-                    ? `meeting:${meeting.id}`
+                  : selectedRow && !selectedRow.deletedAt
+                    ? `meeting:${selectedRow.id}`
                     : ""
               }
               run={api.invoke}
@@ -994,8 +1056,7 @@ function App() {
                   !meeting.segments.length &&
                   !meeting.audio && (
                     <MeetingPrep
-                      state={state}
-                      meeting={meeting}
+                      top={state.pageData.prep ?? []}
                       open={() => {
                         setProject(meeting.projectId!);
                         navigate("tracking");

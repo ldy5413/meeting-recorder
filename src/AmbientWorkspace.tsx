@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ActivityEvent } from "../shared/ambient-events";
-import type { Request, State, Meeting } from "../shared/types";
+import type { Request, State, MeetingListItem, Meeting } from "../shared/types";
 import { ambientDefaults } from "../shared/ambient";
 import type {
   AmbientTimelineData,
@@ -30,7 +30,6 @@ const labels: Record<ActivityKind, MessageKey> = {
   unknown: "活动未知",
   still: "画面基本静止",
   changed: "屏幕变化",
-  error: "采集异常",
   candidate: "会议候选",
   meeting: "会议",
 };
@@ -42,7 +41,7 @@ const statuses: Record<AmbientCaptureStatus, MessageKey> = {
   idle: "空闲",
   locked: "锁屏",
   excluded: "已排除",
-  error: "采集异常",
+  error: "采集已中断",
   stopping: "正在停止",
 };
 const candidateLabels: Record<AmbientCandidateStatus, MessageKey> = {
@@ -359,7 +358,7 @@ function ActivityDetails({
   state: State;
   run: Run;
   refresh: () => void;
-  openMeeting: (m: Meeting) => void;
+  openMeeting: (m: Meeting | MeetingListItem) => void;
 }) {
   const block = a.evidence[0];
   const meeting = state.meetings.find(
@@ -430,7 +429,7 @@ export function AmbientWorkspace({
   state: State;
   run: Run;
   settings: () => void;
-  openMeeting: (m: Meeting) => void;
+  openMeeting: (m: Meeting | MeetingListItem) => void;
 }) {
   const locale = useUiLanguage();
   const [today, setToday] = useState(day(new Date()));
@@ -688,9 +687,6 @@ export function AmbientWorkspace({
               </button>
             </div>
           </section>
-        )}
-        {state.ambient?.lastError && (
-          <p role="alert">{localizeMessage(state.ambient.lastError)}</p>
         )}
         <div className="day-panel">
           <div className="day-row day-bar">

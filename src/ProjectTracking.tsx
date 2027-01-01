@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type {
   Evidence,
-  Meeting,
+  MemoryMeeting,
   MemoryEdit,
   Request,
   State,
@@ -28,7 +28,7 @@ type Props = {
   review: (p: Source) => void;
   defaults: () => void;
   run: (r: Request) => Promise<unknown>;
-  open: (m: Meeting) => void;
+  open: (m: MemoryMeeting) => void;
   library: () => void;
   ask: () => void;
 };
@@ -38,7 +38,7 @@ const date = (at: string) =>
     day: "numeric",
     year: "numeric",
   });
-const question = (item: MemoryItem) =>
+const question = (item: Pick<MemoryItem, "text">) =>
   uiLocale() === "en"
     ? `Any updates on “${item.text}”?`
     : `「${item.text}」进展如何？`;
@@ -54,41 +54,22 @@ function status(i: MemoryItem) {
   return i.display.change === "new" ? t("新增待办") : t("待办有进展");
 }
 export function MeetingPrep({
-  state,
-  meeting,
+  top,
   open,
 }: {
-  state: State;
-  meeting: Meeting;
+  top: string[];
   open: () => void;
 }) {
-  const top = useMemo(
-    () =>
-      agenda(
-        projectMemory(
-          {
-            ...state,
-            meetings: state.meetings.filter(
-              (m) =>
-                m.id !== meeting.id &&
-                Date.parse(meetingDate(m)) <= Date.parse(meetingDate(meeting)),
-            ),
-          },
-          meeting.projectId!,
-        ),
-      ).slice(0, 3),
-    [state.meetings, state.projects, state.records, meeting],
-  );
   return top.length ? (
     <details className="memory-prep">
       <summary>
         <Icon name="note" />
         {t("会前提纲")}
-        <span>{question(top[0])}</span>
+        <span>{question({ text: top[0] })}</span>
       </summary>
       <ol>
-        {top.map((i) => (
-          <li key={i.id}>{question(i)}</li>
+        {top.map((text, index) => (
+          <li key={index}>{question({ text })}</li>
         ))}
       </ol>
       <button onClick={open}>{t("查看项目记忆")} →</button>
@@ -399,11 +380,16 @@ export function ProjectTracking({
   const [filter, setFilter] = useState("all"),
     [query, setQuery] = useState(""),
     [limit, setLimit] = useState(30);
+  const memory = state.pageData.memory!;
   const items = useMemo(
-    () => projectMemory(state, project),
-    [state.meetings, state.projects, state.records, project],
+    () =>
+      projectMemory(
+        { meetings: memory, projects: state.projects, records: state.records },
+        project,
+      ),
+    [memory, state.projects, state.records, project],
   );
-  const meetings = state.meetings
+  const meetings = memory
     .filter((m) => m.projectId && (!project || project === m.projectId))
     .sort((a, b) => Date.parse(meetingDate(b)) - Date.parse(meetingDate(a)));
   const names = new Map(state.projects.map((p) => [p.id, p.name]));

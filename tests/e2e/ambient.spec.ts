@@ -12,7 +12,16 @@ test("idle, exclusion, lock and sleep release ambient inputs and respect manual 
   const root = mkdtempSync(join(tmpdir(), "meeting-ambient-e2e-"));
   writeFileSync(
     join(root, "settings.json"),
-    JSON.stringify({ uiLanguage: "zh-CN" }),
+    // Keep the initial shift identical to save() below, including during business hours.
+    JSON.stringify({
+      uiLanguage: "zh-CN",
+      ambient: {
+        ...ambientDefaults,
+        workdays: [0, 1, 2, 3, 4, 5, 6],
+        workStart: "00:00",
+        workEnd: "23:59",
+      },
+    }),
   );
   const app = await electron.launch({
     args: ["."],

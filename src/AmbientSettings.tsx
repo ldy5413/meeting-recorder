@@ -6,7 +6,7 @@ import {
   type AmbientSummary,
 } from "../shared/ambient";
 import type { Request, State } from "../shared/types";
-import { t, uiLocale } from "./i18n";
+import { localizeMessage, t, uiLocale } from "./i18n";
 
 const english: Record<string, string> = {
   配置已保存: "Configuration saved",
@@ -106,6 +106,80 @@ function formatElapsed(startedAt: string | null, now: number) {
   if (!startedAt) return "00:00";
   const seconds = Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1000));
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function CaptureErrors({ run }: { run: Run }) {
+  const today = new Date().toLocaleDateString("sv-SE");
+  const [day, setDay] = useState<string>();
+  const date = day ?? today;
+  const [open, setOpen] = useState(false);
+  type CaptureError = { at: string; detail?: string };
+  const [errors, setErrors] = useState<CaptureError[] | null>();
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setErrors(undefined);
+    const load = async () => {
+      try {
+        const rows = await run({ op: "ambient.errors.get", date });
+        if (!cancelled) setErrors(rows as CaptureError[]);
+      } catch {
+        if (!cancelled) setErrors(null);
+      }
+    };
+    void load();
+    const timer = date === today ? setInterval(load, 30000) : undefined;
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [open, date, today]);
+  const groups = new Map<string, string[]>();
+  for (const { at, detail } of errors ?? []) {
+    const reason = detail ? localizeMessage(detail) : t("采集异常");
+    if (!groups.has(reason)) groups.set(reason, []);
+    groups.get(reason)!.push(new Date(at).toTimeString().slice(0, 8));
+  }
+  return (
+    <details
+      className="ambient-errors"
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary>{t("采集异常统计")}</summary>
+      <div className="service-heading">
+        <input
+          type="date"
+          aria-label={t("日期")}
+          max={today}
+          value={date}
+          onChange={(e) =>
+            setDay(
+              e.target.value && e.target.value !== today
+                ? e.target.value
+                : undefined,
+            )
+          }
+        />
+        {errors && <strong>{t("共 {p0} 次", { p0: errors.length })}</strong>}
+      </div>
+      {errors === undefined ? (
+        <p>{t("加载中")}</p>
+      ) : errors === null ? (
+        <p role="alert">{t("无法读取采集异常记录")}</p>
+      ) : errors.length === 0 ? (
+        <p className="muted">{t("当天没有采集异常")}</p>
+      ) : (
+        [...groups].map(([reason, times]) => (
+          <div key={reason}>
+            <strong>
+              {reason} · {t("{p0} 次", { p0: times.length })}
+            </strong>
+            <p className="muted">{times.join(" · ")}</p>
+          </div>
+        ))
+      )}
+    </details>
+  );
 }
 
 export function AmbientSettingsPanel({
@@ -308,6 +382,7 @@ export function AmbientSettingsPanel({
           )}
         </div>
       </details>
+      <CaptureErrors run={run} />
       <section className="service-group">
         <h3>{t("记录与存储")}</h3>
         <div className="service-fields">

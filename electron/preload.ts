@@ -4,6 +4,7 @@ ipcRenderer.on("meeting:capture-stop", () =>
   window.dispatchEvent(new Event("meeting-stop-request")),
 );
 contextBridge.exposeInMainWorld("meeting", {
+  supportsMeetingInput: process.platform === "win32",
   onGuardControl: (listener) => {
     const handle = (
       _event: Electron.IpcRendererEvent,

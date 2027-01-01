@@ -42,6 +42,18 @@ export function hasBasicMinutes(meeting: Meeting, analysis?: Analysis) {
   );
 }
 
+export function minutesKind(meeting: Meeting, jobs: Job[]) {
+  const latest = meeting.analyses.at(-1);
+  if (!latest || analysisIsStale(meeting, latest)) return;
+  const minutes = latest.minutes?.at(-1);
+  if (minutes)
+    return minutes.resolutions?.some((r) => r.status === "pending")
+      ? "pending"
+      : "ready";
+  if (checkedBrief(meeting, latest, jobs)) return "brief";
+  if (hasBasicMinutes(meeting, latest)) return "basic";
+}
+
 // A read-only view of the detailed analysis. Keep original indices for citations.
 export function basicMinutes(meeting: Meeting, analysis: Analysis) {
   if (!hasBasicMinutes(meeting, analysis)) return [];

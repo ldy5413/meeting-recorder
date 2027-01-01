@@ -353,22 +353,73 @@ export interface AsrModelState {
   error?: string;
   canCancel: boolean;
 }
-export interface State {
+export type MeetingListItem = Pick<
+  Meeting,
+  | "id"
+  | "title"
+  | "created"
+  | "occurredAt"
+  | "projectId"
+  | "deletedAt"
+  | "audio"
+  | "mediaType"
+  | "status"
+> & {
+  capture?: Pick<ScreenCapture, "status">;
+  video?: Pick<Video, "duration">;
+  segmentCount: number;
+  speakerCount: number;
+  duration: number;
+  timeline: number[];
+  firstText?: string;
+  overview?: string;
+  hasAnalysis: boolean;
+  minutesKind?: "pending" | "ready" | "brief" | "basic";
+};
+export type MemoryAnalysis = Pick<
+  Analysis,
+  "id" | "version" | "claims" | "visual" | "recordVersions" | "acceptedIndices"
+> & {
+  minutes?: Pick<MeetingMinutes, "resolutions">[];
+};
+export type MemoryMeeting = Pick<
+  Meeting,
+  | "id"
+  | "title"
+  | "created"
+  | "occurredAt"
+  | "projectId"
+  | "deletedAt"
+  | "version"
+> & { video?: Pick<Video, "revision">; analyses: MemoryAnalysis[] };
+export interface PageData {
+  view: string;
+  projectId?: string;
+  detail?: Meeting;
+  prep?: string[];
+  memory?: MemoryMeeting[];
+}
+export interface State extends LiveState {
   supportsCallDetection?: boolean;
   asrModels?: AsrModelState[];
   appVersion?: string;
   systemLocale?: string;
   templates: AnalysisTemplate[];
-  meetings: Meeting[];
+  meetings: MeetingListItem[];
+  pageData: PageData;
   projects: Project[];
   records: RecordItem[];
   jobs: JobView[];
   settings: Settings & { hasKey: boolean; hasAsrKey: boolean };
+}
+export interface LiveState {
+  pageData?: PageData;
   ambient?: AmbientState;
   ambientCandidate?: AmbientCandidate;
   ambientDailySummary?: import("./ambient").AmbientDailySummary;
-  // Identifies this snapshot; state.changed compares it with the current one.
+  // state.changed compares the library revision. Live capture updates separately.
   revision: string;
+  summaryRevision: string;
 }
 export interface AskProgress {
   stage: "read" | "merge";
@@ -457,7 +508,18 @@ export const RequestSchema = z.discriminatedUnion("op", [
   }),
   z.object({ op: z.literal("template.delete"), id: Id }),
   z.object({ op: z.literal("evidence.resolve"), evidence: EvidenceSchema }),
-  z.object({ op: z.literal("state") }),
+  z.object({
+    op: z.literal("state"),
+    // Omit view for the original full snapshot. The UI requests a compact list
+    // and, on navigation, only the data needed for the destination.
+    view: z
+      .union([z.enum(["library", "tracking", "capture-settings"]), Id])
+      .optional(),
+    projectId: Id.optional(),
+    loadView: z.boolean().optional(),
+    revision: z.string().optional(),
+    summaryRevision: z.string().optional(),
+  }),
   z.object({
     op: z.literal("state.changed"),
     revision: z.string(),
@@ -532,6 +594,10 @@ export const RequestSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("ambient.resume") }),
   z.object({ op: z.literal("ambient.meeting"), active: z.boolean() }),
   z.object({ op: z.literal("ambient.summary") }),
+  z.object({
+    op: z.literal("ambient.errors.get"),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  }),
   z.object({ op: z.literal("ambient.candidate.ignore") }),
   z.object({ op: z.literal("ambient.candidate.confirm") }),
   z
@@ -602,9 +668,23 @@ export const RequestSchema = z.discriminatedUnion("op", [
   }),
   z.object({ op: z.literal("ambient.audio.stop"), sessionId: Id }),
   z.object({
+    op: z.literal("record.input.prepare"),
+    screen: z.literal(false),
+    microphone: z.literal(true),
+    system: z.literal(true),
+    deviceId: z.literal(""),
+  }),
+  z.object({ op: z.literal("record.input.read"), token: Id }),
+  z.object({
+    op: z.literal("record.input.pause"),
+    token: Id,
+    paused: z.boolean(),
+  }),
+  z.object({
     op: z.literal("record.start"),
     id: Id,
     sampleRate: z.number().int().min(8000).max(96000),
+    inputToken: Id.optional(),
   }),
   z.object({
     op: z.literal("record.chunk"),
@@ -616,6 +696,7 @@ export const RequestSchema = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("record.stop"),
     id: Id,
+    inputToken: Id.optional(),
     interrupted: z.boolean().optional(),
   }),
   z.object({ op: z.literal("record.guard"), id: Id, view: GuardViewSchema }),
@@ -688,6 +769,7 @@ export const RequestSchema = z.discriminatedUnion("op", [
 ]);
 export type Request = z.infer<typeof RequestSchema>;
 export interface Bridge {
+  supportsMeetingInput?: boolean;
   invoke: (
     request: Request,
     onAskProgress?: (progress: AskProgress) => void,

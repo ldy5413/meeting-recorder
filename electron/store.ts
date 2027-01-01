@@ -1,15 +1,22 @@
 import { DatabaseSync } from "node:sqlite";
 import { searchTranscript } from "./ask-search";
 import { Conversations } from "./conversations";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
 import { builtinTemplates, contextOf } from "../shared/analysis";
 import { frameEvidenceText } from "../shared/visual";
-import { projectMemory, meetingDate } from "../shared/project-memory";
-import type { MemoryEdit } from "../shared/types";
-import { isAnonymousSpeakerLabel } from "../shared/speakers";
+import { agenda, projectMemory, meetingDate } from "../shared/project-memory";
+import type {
+  MemoryEdit,
+  MeetingListItem,
+  MemoryMeeting,
+  PageData,
+} from "../shared/types";
+import { isAnonymousSpeakerLabel, speakerCount } from "../shared/speakers";
+import { minutesKind } from "../shared/basic-minutes";
+import { currentMinutes } from "../shared/minutes";
 import type {
   AmbientCandidate,
   AmbientClip,
@@ -17,6 +24,7 @@ import type {
   AmbientEvent,
   AmbientFrame,
   AmbientSession,
+  AmbientSummary,
   AmbientSettings,
   AmbientTranscript,
   AmbientTimelineData,
@@ -121,6 +129,47 @@ export class Store {
       .prepare("INSERT OR IGNORE INTO meta VALUES (?,?)")
       .run("schema", "1");
     this.conversations = new Conversations(this.db);
+    // TEMP triggers follow transactions and stay out of library backups.
+    this.db
+      .exec(`CREATE TEMP TABLE state_revision(library INTEGER, summary INTEGER);
+      INSERT INTO state_revision VALUES (0, 0);
+      CREATE TEMP TABLE meeting_cards(id TEXT PRIMARY KEY, data TEXT, external_version INTEGER)`);
+    for (const table of [
+      "meetings",
+      "projects",
+      "records",
+      "jobs",
+      "meta",
+      "ambient_daily_summaries",
+    ]) {
+      const counter =
+        table === "ambient_daily_summaries" ? "summary" : "library";
+      for (const [op, template] of [
+        ["INSERT", "NEW.key='analysisTemplates'"],
+        [
+          "UPDATE",
+          "OLD.key='analysisTemplates' OR NEW.key='analysisTemplates'",
+        ],
+        ["DELETE", "OLD.key='analysisTemplates'"],
+      ]) {
+        // A synthesis job can change a meeting's brief/summary badge. Invalidate
+        // both owners on reassignment, atomically with the library change.
+        const invalidation =
+          table === "meetings" || table === "jobs"
+            ? [op !== "INSERT" && "OLD", op !== "DELETE" && "NEW"]
+                .filter(Boolean)
+                .map(
+                  (row) =>
+                    `DELETE FROM meeting_cards WHERE id=${table === "meetings" ? `${row}.id` : `json_extract(${row}.data,'$.meetingId')`};`,
+                )
+                .join(" ")
+            : "";
+        this.db
+          .exec(`CREATE TEMP TRIGGER state_${table}_${op} AFTER ${op} ON main.${table}
+          ${table === "meta" ? `WHEN ${template}` : ""}
+          BEGIN UPDATE state_revision SET ${counter}=${counter}+1; ${invalidation} END`);
+      }
+    }
   }
   all<T>(table: "meetings" | "projects" | "jobs" | "records"): T[] {
     return this.db
@@ -128,27 +177,195 @@ export class Store {
       .all()
       .map((r) => JSON.parse(r.data as string));
   }
-  // Both SQLite counters are local to a connection and reset on restore.
+  // Other connections bypass TEMP triggers. A restore resets both counters.
   private readonly connectionId = randomUUID();
-  revision() {
-    const { local, external } = this.db
+  revision(...inputs: unknown[]) {
+    const { library, data_version } = this.db
       .prepare(
-        "SELECT total_changes() AS local, data_version AS external FROM pragma_data_version",
+        "SELECT library, data_version FROM temp.state_revision, pragma_data_version",
       )
       .get()!;
-    return `${this.connectionId}:${local}:${external}`;
+    return createHash("sha256")
+      .update(
+        JSON.stringify([this.connectionId, library, data_version, ...inputs]),
+      )
+      .digest("hex");
+  }
+  summaryRevision(date: string) {
+    const { summary } = this.db
+      .prepare("SELECT summary FROM temp.state_revision")
+      .get()!;
+    return `${date}:${summary}`;
+  }
+  private mediaFiles?: {
+    revision: string;
+    audio: Set<string>;
+    frames: Set<string>;
+  };
+  private *meetingRows() {
+    for (const row of this.db.prepare("SELECT data FROM meetings").iterate())
+      yield JSON.parse(row.data as string) as Meeting;
+  }
+  // Recheck membership after any library change, including external writes.
+  // A gallery or a series of range requests must not parse every meeting per URL.
+  hasMeetingMedia(kind: "audio" | "frames", name: string) {
+    const revision = this.revision();
+    if (this.mediaFiles?.revision !== revision) {
+      const audio = new Set<string>();
+      const frames = new Set<string>();
+      for (const m of this.meetingRows()) {
+        if (m.audio) audio.add(m.audio);
+        for (const frame of m.video?.frames ?? []) frames.add(frame.file);
+        for (const analysis of m.analyses)
+          for (const frame of analysis.visual?.frames ?? [])
+            frames.add(frame.file);
+      }
+      this.mediaFiles = { revision, audio, frames };
+    }
+    return this.mediaFiles[kind].has(name);
+  }
+  meetingList(jobs: JobView[]): MeetingListItem[] {
+    // Do not retain full JSON strings between requests. Other database writers
+    // bypass TEMP triggers, so their commits also invalidate cached cards.
+    const cards = this.db
+      .prepare(
+        `SELECT m.id, c.data, v.data_version FROM meetings m
+      CROSS JOIN pragma_data_version v LEFT JOIN meeting_cards c
+      ON c.id=m.id AND c.external_version=v.data_version ORDER BY m.rowid`,
+      )
+      .all();
+    const save = this.db.prepare(
+      "INSERT OR REPLACE INTO meeting_cards VALUES (?,?,?)",
+    );
+    return cards.map((card) => {
+      if (card.data) return JSON.parse(card.data as string) as MeetingListItem;
+      const m = this.get<Meeting>("meetings", card.id as string);
+      const timeline: number[] = [];
+      const bucketSize = Math.max(1, Math.ceil(m.segments.length / 32));
+      let duration = 0;
+      for (const [index, segment] of m.segments.entries()) {
+        const bucket = Math.floor(index / bucketSize);
+        timeline[bucket] =
+          (timeline[bucket] ?? 0) + segment.end - segment.start;
+        duration = Math.max(duration, segment.end);
+      }
+      const {
+        id,
+        title,
+        created,
+        occurredAt,
+        projectId,
+        deletedAt,
+        audio,
+        mediaType,
+        status,
+      } = m;
+      const item: MeetingListItem = {
+        id,
+        title,
+        created,
+        occurredAt,
+        projectId,
+        deletedAt,
+        audio,
+        mediaType,
+        status,
+        capture: m.capture && { status: m.capture.status },
+        video: m.video && { duration: m.video.duration },
+        segmentCount: m.segments.length,
+        speakerCount: speakerCount(m.segments),
+        duration,
+        timeline,
+        firstText: m.segments[0]?.text.slice(0, 400),
+        overview: currentMinutes(m)
+          ?.content.overview.map((p) => p.text)
+          .join(" ")
+          .slice(0, 400),
+        hasAnalysis: m.analyses.length > 0,
+        minutesKind: minutesKind(m, jobs),
+      };
+      save.run(m.id, JSON.stringify(item), card.data_version);
+      return item;
+    });
+  }
+  pageData(view: string, projectId?: string): PageData {
+    if (view === "library" || view === "capture-settings") return { view };
+    if (view === "tracking") {
+      const memory: MemoryMeeting[] = [];
+      const rows = this.db.prepare(
+        `SELECT data FROM meetings WHERE json_extract(data,'$.projectId') ${projectId ? "=?" : "IS NOT NULL"} AND coalesce(json_extract(data,'$.deletedAt'),'')=''`,
+      );
+      for (const row of rows.iterate(...(projectId ? [projectId] : []))) {
+        const m = JSON.parse(row.data as string) as Meeting;
+        // Earlier claim positions are used for stable project memory IDs.
+        // Only referenced visual evidence needs to travel with the claims.
+        const analyses = m.analyses.map((a) => {
+          const { id, version, claims, recordVersions, acceptedIndices } = a;
+          const resolutions = a.minutes?.at(-1)?.resolutions;
+          const frames = new Set(
+            claims.flatMap((c) => c.evidence.map((e) => e.frameId)),
+          );
+          return {
+            id,
+            version,
+            claims,
+            recordVersions,
+            acceptedIndices,
+            minutes: resolutions ? [{ resolutions }] : undefined,
+            visual: a.visual && {
+              revision: a.visual.revision,
+              frames: a.visual.frames.filter((f) => frames.has(f.id)),
+            },
+          };
+        });
+        const { id, title, created, occurredAt, projectId, version } = m;
+        memory.push({
+          id,
+          title,
+          created,
+          occurredAt,
+          projectId,
+          version,
+          analyses,
+          video: m.video && { revision: m.video.revision },
+        });
+      }
+      return { view, projectId, memory };
+    }
+    const row = this.db
+      .prepare("SELECT data FROM meetings WHERE id=?")
+      .get(view);
+    if (!row) return { view };
+    const detail = JSON.parse(row.data as string) as Meeting;
+    for (const a of detail.analyses) delete a.raw;
+    const prep =
+      detail.projectId &&
+      !detail.deletedAt &&
+      !detail.segments.length &&
+      !detail.audio
+        ? agenda(this.memory(detail.projectId, detail))
+            .slice(0, 3)
+            .map((i) => i.text)
+        : undefined;
+    return { view, detail, prep };
   }
   /** Meetings without raw model output, which the renderer requests on demand. */
   meetingViews(): Meeting[] {
-    const meetings = this.all<Meeting>("meetings");
-    for (const m of meetings) for (const a of m.analyses) delete a.raw;
+    const meetings: Meeting[] = [];
+    for (const m of this.meetingRows()) {
+      for (const a of m.analyses) delete a.raw;
+      meetings.push(m);
+    }
     return meetings;
   }
   /** Jobs without the payloads that only resuming or auditing a job needs. */
   jobViews(): JobView[] {
-    return this.all<Job>("jobs").map(
-      ({ snapshot, checkpoint, visualSnapshot, ...job }) => job,
-    );
+    return this.db
+      .prepare(
+        `SELECT json_remove(data, '$.snapshot', '$.checkpoint', '$.visualSnapshot') AS data FROM jobs`,
+      )
+      .all()
+      .map((row) => JSON.parse(row.data as string));
   }
   get<T>(table: "meetings" | "projects" | "jobs" | "records", id: string): T {
     const r = this.db.prepare(`SELECT data FROM ${table} WHERE id=?`).get(id);
@@ -287,6 +504,49 @@ export class Store {
   putAmbientTranscript(transcript: AmbientTranscript) {
     this.ambientPut("ambient_transcripts", transcript);
   }
+  // Polled every second in capture settings. Keep transcripts and media
+  // metadata in SQLite rather than rebuilding three arrays for six scalars.
+  ambientSummary(sessionId: string): AmbientSummary {
+    const row = this.db
+      .prepare(
+        `SELECT
+      count(*) AS audioClipCount, coalesce(sum(json_extract(data,'$.bytes')),0) AS totalBytes,
+      (SELECT json_extract(data,'$.endedAt') FROM ambient_clips WHERE json_extract(data,'$.sessionId')=? ORDER BY rowid DESC LIMIT 1) AS lastAudioAt,
+      (SELECT count(*) FROM ambient_frames WHERE json_extract(data,'$.sessionId')=?) AS screenshotCount,
+      (SELECT json_extract(data,'$.capturedAt') FROM ambient_frames WHERE json_extract(data,'$.sessionId')=? ORDER BY rowid DESC LIMIT 1) AS lastScreenshotAt,
+      (SELECT count(*) FROM ambient_transcripts WHERE json_extract(data,'$.sessionId')=? AND json_extract(data,'$.status')='complete') AS transcriptCount
+      FROM ambient_clips WHERE json_extract(data,'$.sessionId')=?`,
+      )
+      .get(sessionId, sessionId, sessionId, sessionId, sessionId);
+    return { sessionId, ...row } as AmbientSummary;
+  }
+  pendingAmbientAudio() {
+    // Unary + strips the column's TEXT affinity so SQLite can seek the
+    // json_extract expression index instead of scanning it once per clip.
+    const missing = this.db
+      .prepare(
+        `SELECT c.data FROM ambient_clips c
+      WHERE json_extract(c.data,'$.vad')='speech' AND NOT EXISTS
+      (SELECT 1 FROM ambient_transcripts t WHERE json_extract(t.data,'$.clipId')=+c.id)
+      ORDER BY c.rowid`,
+      )
+      .all()
+      .map((r) => JSON.parse(r.data as string) as AmbientClip);
+    const pending = this.db
+      .prepare(
+        `SELECT t.data, c.data AS clip FROM ambient_transcripts t
+      LEFT JOIN ambient_clips c ON c.id=json_extract(t.data,'$.clipId')
+      WHERE json_extract(t.data,'$.status') IN ('queued','running') ORDER BY t.rowid`,
+      )
+      .all()
+      .map((r) => ({
+        transcript: JSON.parse(r.data as string) as AmbientTranscript,
+        clip: r.clip
+          ? (JSON.parse(r.clip as string) as AmbientClip)
+          : undefined,
+      }));
+    return { missing, pending };
+  }
   ambientTranscriptForClip(clipId: string) {
     const row = this.db
       .prepare(
@@ -337,7 +597,23 @@ export class Store {
     const transcripts = new Map(
       this.ambientTranscriptsOnDate(date).map((t) => [t.clipId, t]),
     );
-    const meetings = this.meetingsOnDate(date);
+    // The calendar only links promoted meetings. Never materialize the day's
+    // transcripts, analyses or frame arrays for this periodic refresh.
+    const meetings = this.db
+      .prepare(
+        `SELECT id, json_extract(data,'$.title') AS title,
+      json_extract(data,'$.ambientSource.bufferStart') AS bufferStart,
+      json_extract(data,'$.ambientSource.bufferEnd') AS bufferEnd FROM meetings
+      WHERE coalesce(json_extract(data,'$.occurredAt'),json_extract(data,'$.created'))>=?
+      AND coalesce(json_extract(data,'$.occurredAt'),json_extract(data,'$.created'))<?
+      AND json_extract(data,'$.ambientSource') IS NOT NULL AND coalesce(json_extract(data,'$.deletedAt'),'')=''`,
+      )
+      .all(start, end) as {
+      id: string;
+      title: string;
+      bufferStart: string;
+      bufferEnd: string;
+    }[];
     // Carry open pauses across midnight, but never across sessions or sleep.
     const until = new Map<string, string>();
     for (const row of this.db
@@ -409,20 +685,15 @@ export class Store {
         candidate,
         ...(candidate.meetingId ? { meetingId: candidate.meetingId } : {}),
       })),
-      ...meetings
-        .filter((meeting) => meeting.ambientSource)
-        .map((meeting) => ({
-          id: meeting.id,
-          kind: "meeting" as const,
-          startedAt:
-            meeting.ambientSource!.bufferStart < start
-              ? start
-              : meeting.ambientSource!.bufferStart,
-          endedAt: meeting.ambientSource!.bufferEnd,
-          title: meeting.title,
-          detail: "已提升为会议",
-          meetingId: meeting.id,
-        })),
+      ...meetings.map((meeting) => ({
+        id: meeting.id,
+        kind: "meeting" as const,
+        startedAt: meeting.bufferStart < start ? start : meeting.bufferStart,
+        endedAt: meeting.bufferEnd,
+        title: meeting.title,
+        detail: "已提升为会议",
+        meetingId: meeting.id,
+      })),
     ].sort(
       (a, b) =>
         a.startedAt.localeCompare(b.startedAt) || order(a.kind) - order(b.kind),
@@ -458,8 +729,7 @@ export class Store {
         ),
         audioClipCount: clips.length,
         screenshotCount: frames.length,
-        meetingCount: meetings.filter((meeting) => meeting.ambientSource)
-          .length,
+        meetingCount: meetings.length,
         bytes: clips.reduce((total, clip) => total + clip.bytes, 0),
         pausedSeconds: pauseSeconds(false),
         excludedSeconds: pauseSeconds(true),
@@ -863,21 +1133,36 @@ export class Store {
       }
     return interrupted;
   }
+  interruptedMedia() {
+    return this.db
+      .prepare(
+        `SELECT data FROM meetings
+      WHERE json_extract(data,'$.status')='interrupted'
+      OR json_extract(data,'$.capture.status')!='complete'`,
+      )
+      .all()
+      .map((row) => JSON.parse(row.data as string) as Meeting)
+      .filter((m) => !m.deletedAt);
+  }
   recover() {
     this.conversations.recover();
     const interrupted: Job[] = [];
-    for (const m of this.all<Meeting>("meetings"))
-      if (m.status === "recording") {
-        m.status = "interrupted";
-        this.put("meetings", m);
-      }
-    for (const j of this.all<Job>("jobs"))
-      if (j.status === "running" || j.status === "queued") {
-        j.status = "failed";
-        j.error = "程序中断；可以从已完成步骤重试";
-        this.put("jobs", j);
-        interrupted.push(j);
-      }
+    this.db
+      .exec(`UPDATE meetings SET data=json_set(data,'$.status','interrupted')
+      WHERE json_extract(data,'$.status')='recording'`);
+    const pending = this.db
+      .prepare(
+        `SELECT data FROM jobs
+      WHERE json_extract(data,'$.status') IN ('running','queued')`,
+      )
+      .all();
+    for (const row of pending) {
+      const j = JSON.parse(row.data as string) as Job;
+      j.status = "failed";
+      j.error = "程序中断；可以从已完成步骤重试";
+      this.put("jobs", j);
+      interrupted.push(j);
+    }
     return interrupted;
   }
   accept(id: string, analysisId: string, index: number) {
@@ -991,7 +1276,7 @@ export class Store {
   }
   resolveEvidence(evidence: Evidence) {
     if (evidence.frameId) {
-      for (const m of this.all<Meeting>("meetings")) {
+      for (const m of this.meetingRows()) {
         const frame = [
           ...(m.video?.frames ?? []),
           ...m.analyses.flatMap((a) => a.visual?.frames ?? []),
@@ -1004,7 +1289,7 @@ export class Store {
       }
       throw new Error("画面引用不存在或与观察记录不一致");
     }
-    for (const m of this.all<Meeting>("meetings")) {
+    for (const m of this.meetingRows()) {
       const current = m.segments.find(
         (s) => s.id === evidence.segmentId && s.text.includes(evidence.quote),
       );

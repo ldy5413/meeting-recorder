@@ -102,17 +102,22 @@ export class Recording {
         fsyncSync(fd);
       }
     } catch (e) {
-      const created = this.paths.slice(0, this.fds.length);
-      this.close();
-      for (const path of created) unlinkSync(path);
+      this.discardEmpty();
       throw e;
     }
   }
-  append(seq: number, mic: Uint8Array, system: Uint8Array) {
+  discardEmpty() {
+    if (this.bytes || this.seq) throw new Error("录音已包含音频");
+    const created = this.paths.slice(0, this.fds.length);
+    this.close();
+    for (const path of created) unlinkSync(path);
+  }
+  append(seq: number, mic: Uint8Array, system: Uint8Array, nativeMix?: Buffer) {
     if (seq !== this.seq)
       throw new Error("录音数据顺序不一致，已停止以保护已保存音频");
     if (
       mic.length !== system.length ||
+      (nativeMix && nativeMix.length !== mic.length) ||
       mic.length % 2 ||
       mic.length > this.rate * 4
     )
@@ -121,9 +126,10 @@ export class Recording {
       throw new Error("录音达到 WAV 文件容量上限");
     const m = Buffer.from(mic),
       s = Buffer.from(system),
-      mix = Buffer.alloc(m.length);
-    for (let i = 0; i < m.length; i += 2)
-      mix.writeInt16LE(mixSample(m.readInt16LE(i), s.readInt16LE(i)), i);
+      mix = nativeMix ?? Buffer.alloc(m.length);
+    if (!nativeMix)
+      for (let i = 0; i < m.length; i += 2)
+        mix.writeInt16LE(mixSample(m.readInt16LE(i), s.readInt16LE(i)), i);
     for (const [i, b] of [m, s, mix].entries()) {
       writeAll(this.fds[i], b, 44 + this.bytes);
       writeAll(this.fds[i], wavHeader(this.bytes + b.length, this.rate), 0);

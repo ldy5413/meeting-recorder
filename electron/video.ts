@@ -27,6 +27,7 @@ export async function mediaCommand(
   args: string[],
   signal?: AbortSignal,
   consume?: (chunk: Buffer) => void,
+  input?: Buffer,
 ) {
   signal?.throwIfAborted();
   const executable = process.env[tool.toUpperCase()] || tool;
@@ -34,11 +35,15 @@ export async function mediaCommand(
     const child = spawn(executable, args, {
       windowsHide: true,
       signal,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
     });
     let stderr = "",
       bytes = 0,
       failure: Error | undefined;
+    child.stdin.on("error", (error) => {
+      if (input) failure ??= error;
+    });
+    child.stdin.end(input);
     const chunks: Buffer[] = [];
     child.stderr.on("data", (b) => {
       stderr = (stderr + b.toString()).slice(-4000);

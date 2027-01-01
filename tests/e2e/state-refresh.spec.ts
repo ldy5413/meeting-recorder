@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Store } from "../../electron/store";
+import { ambientDefaults } from "../../shared/ambient";
 import type { Analysis, Job } from "../../shared/types";
 
 test("state reloads only after a change; audit payloads load on request", async () => {
@@ -63,6 +64,36 @@ test("state reloads only after a change; audit payloads load on request", async 
     checkpoint: ['{"claims":[]}'],
   };
   store.put("jobs", job);
+  const session = store.createAmbientSession(ambientDefaults);
+  store.finishAmbientSession(session.id);
+  const candidateId = randomUUID();
+  store.putAmbientCandidate({
+    id: candidateId,
+    sessionId: session.id,
+    startedAt: session.startedAt,
+    endedAt: new Date().toISOString(),
+    status: "ended",
+    signals: ["call"],
+    confirmedAt: null,
+    meetingId: null,
+    bufferStart: null,
+    bufferEnd: null,
+  });
+  store.putAmbientDailySummary({
+    id: randomUUID(),
+    date: new Date().toLocaleDateString("sv-SE"),
+    createdAt: session.startedAt,
+    source: { clipCount: 0, frameCount: 0, meetingIds: [] },
+    content: {
+      overview: "本地日报",
+      timeline: [],
+      accomplishments: [],
+      todos: [],
+      blockers: [],
+      meetings: [],
+      limitations: [],
+    },
+  });
   store.close();
   const app = await electron.launch({
     args: [".", "--lang=zh-CN"],
@@ -72,6 +103,28 @@ test("state reloads only after a change; audit payloads load on request", async 
     const page = await app.firstWindow();
     const invoke = (request: unknown) =>
       page.evaluate((r) => (window as any).meeting.invoke(r), request);
+    const list = await invoke({ op: "state", view: "library" });
+    expect(list.meetings[0].segmentCount).toBe(1);
+    expect(list.meetings[0]).not.toHaveProperty("segments");
+    expect(list.meetings[0]).not.toHaveProperty("analyses");
+    expect(list.pageData).toEqual({ view: "library" });
+    const detail = await invoke({
+      op: "state",
+      view: meeting.id,
+      loadView: true,
+      revision: list.revision,
+      summaryRevision: list.summaryRevision,
+    });
+    expect(detail).not.toHaveProperty("meetings");
+    expect(detail.pageData.detail.segments).toEqual(meeting.segments);
+    expect(detail.pageData.detail.analyses[0]).not.toHaveProperty("raw");
+    const liveOnly = await invoke({
+      op: "state",
+      view: meeting.id,
+      revision: list.revision,
+      summaryRevision: list.summaryRevision,
+    });
+    expect(liveOnly).not.toHaveProperty("pageData");
     const state = await invoke({ op: "state" });
     expect(state.meetings[0].analyses[0].raw).toBeUndefined();
     expect(state.jobs[0].checkpoint).toBeUndefined();
@@ -80,9 +133,31 @@ test("state reloads only after a change; audit payloads load on request", async 
     // An idle app has nothing to reload.
     await page.waitForTimeout(6000);
     expect(await changed(state.revision)).toBe(false);
+    expect(state.revision).not.toContain(candidateId);
+    expect(state.ambientDailySummary.content.overview).toBe("本地日报");
+    const poll = (summaryRevision = state.summaryRevision) =>
+      invoke({ op: "state", revision: state.revision, summaryRevision });
+    await expect(page.locator(".candidate-notice")).toBeVisible();
+    await invoke({ op: "ambient.meeting", active: true });
+    await invoke({ op: "ambient.candidate.ignore" });
+    expect(await changed(state.revision)).toBe(false);
+    const live = await poll();
+    expect(live.ambient.meetingActive).toBe(true);
+    expect(live.ambientCandidate.status).toBe("ignored");
+    expect(live).not.toHaveProperty("meetings");
+    expect(live).not.toHaveProperty("jobs");
+    expect(live).not.toHaveProperty("ambientDailySummary");
+    const previousDay = await poll("yesterday");
+    expect(previousDay.ambientDailySummary).toEqual(state.ambientDailySummary);
+    expect(previousDay).not.toHaveProperty("meetings");
+    // Reading the update here must not consume the window's candidate change.
+    await expect(page.locator(".candidate-notice")).toHaveCount(0);
+    await invoke({ op: "ambient.meeting", active: false });
+    expect((await poll()).ambient.meetingActive).toBe(false);
     await invoke({ op: "project.create", name: "变化检测" });
     expect(await changed(state.revision)).toBe(true);
-    const current = await invoke({ op: "state" });
+    const current = await poll();
+    expect(current.meetings).toHaveLength(1);
     expect(await changed(current.revision)).toBe(false);
     // Settings are a file: a new value is a change the database cannot show,
     // while saving the same settings again leaves nothing to reload.

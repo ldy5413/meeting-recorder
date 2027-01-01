@@ -18,6 +18,7 @@ import { subtitle } from "../electron/export";
 import { batches, endpoint, Services } from "../electron/services";
 import type { Meeting, Claim, RecordItem, Job } from "../shared/types";
 import { contextOf } from "../shared/analysis";
+import { ambientDefaults } from "../shared/ambient";
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "meeting-test-"));
   const library = join(root, "library");
@@ -441,7 +442,100 @@ test("failed model output does not persist analysis or official records", async 
   assert.equal(store.all("records").length, 0);
   store.close();
 });
-test("renderer views omit audit payloads and the revision follows every write", () => {
+test("library rows are bounded and detail is loaded only for the requested meeting", () => {
+  const { store, meeting, project } = fixture();
+  try {
+    const other = store.createMeeting("Other", project.id);
+    meeting.segments = Array.from({ length: 65 }, (_, i) => ({
+      id: randomUUID(),
+      speaker: i ? "speaker-1" : "unknown",
+      start: i,
+      end: i + 1,
+      text: i ? "private transcript body" : "opening",
+    }));
+    meeting.analyses = [
+      {
+        id: randomUUID(),
+        created: meeting.created,
+        version: 0,
+        claims: [],
+        raw: "audit",
+        editedNotes: "private notes",
+      },
+    ];
+    store.put("meetings", meeting);
+    const rows = store.meetingList([]);
+    const row = rows.find((r) => r.id === meeting.id)!;
+    assert.equal(row.segmentCount, 65);
+    assert.equal(row.speakerCount, 1);
+    assert.equal(row.duration, 65);
+    assert.ok(row.timeline.length <= 32);
+    assert.equal(
+      row.timeline.reduce((a, b) => a + b, 0),
+      65,
+    );
+    assert.equal(row.firstText, "opening");
+    assert.doesNotMatch(
+      JSON.stringify(rows),
+      /private|audit|segments|analyses/,
+    );
+    const detail = store.pageData(meeting.id).detail!;
+    assert.equal(detail.segments.length, 65);
+    assert.equal(detail.analyses[0].editedNotes, "private notes");
+    assert.equal(detail.analyses[0].raw, undefined);
+    assert.equal(store.pageData(other.id).detail?.id, other.id);
+    assert.equal(store.pageData("library").detail, undefined);
+    assert.equal(store.pageData(randomUUID()).detail, undefined);
+    assert.doesNotMatch(
+      JSON.stringify(store.pageData("tracking")),
+      /private|audit|segments/,
+    );
+    assert.equal(
+      store.get<Meeting>("meetings", meeting.id).analyses[0].raw,
+      "audit",
+    );
+  } finally {
+    store.close();
+  }
+});
+test("cached cards follow rollbacks, external writers and project scopes", () => {
+  const { store, meeting, project } = fixture();
+  const other = new Store(store.path);
+  try {
+    const outside = store.createProject("Other");
+    const second = store.createMeeting("Second", outside.id);
+    const list = () => store.meetingList(store.jobViews());
+    const initial = list();
+    assert.equal(initial[0].title, meeting.title);
+    store.db.exec("BEGIN");
+    const pending = { ...meeting, title: "Pending edit" };
+    store.put("meetings", pending);
+    assert.equal(list()[0].title, "Pending edit");
+    store.db.exec("ROLLBACK");
+    assert.equal(list()[0].title, meeting.title);
+    const external = { ...meeting, title: "External edit" };
+    other.put("meetings", external);
+    assert.equal(list()[0].title, "External edit");
+    assert.deepEqual(
+      store.pageData("tracking", project.id).memory?.map((m) => m.id),
+      [meeting.id],
+    );
+    assert.deepEqual(
+      store.pageData("tracking", outside.id).memory?.map((m) => m.id),
+      [second.id],
+    );
+    store.deleteMeeting(meeting.id);
+    assert.ok(list()[0].deletedAt);
+    assert.equal(store.pageData("tracking", project.id).memory?.length, 0);
+    assert.ok(store.pageData(meeting.id).detail?.deletedAt);
+    store.restoreMeeting(meeting.id);
+    assert.equal(list()[0].deletedAt, undefined);
+  } finally {
+    other.close();
+    store.close();
+  }
+});
+test("renderer views omit audit payloads and the revision follows template edits", () => {
   const { store, meeting } = fixture();
   try {
     const created = new Date().toISOString();
@@ -479,13 +573,102 @@ test("renderer views omit audit payloads and the revision follows every write", 
       store.get<Meeting>("meetings", meeting.id).analyses[0].raw,
       '{"claims":[]}',
     );
-    assert.equal(
-      store.get<Job>("jobs", job.id).checkpoint?.[0],
-      '{"claims":[]}',
-    );
+    assert.deepEqual(store.get<Job>("jobs", job.id), job);
     assert.ok(snapshot && checkpoint && visualSnapshot);
     store.saveTemplate("周报", "模板也属于界面状态");
     assert.notEqual(store.revision(), revision);
+  } finally {
+    store.close();
+  }
+});
+test("ambient writes leave the library revision alone, including during capture", () => {
+  const { store } = fixture();
+  try {
+    const revision = store.revision();
+    const { id: sessionId, startedAt } =
+      store.createAmbientSession(ambientDefaults);
+    const candidate = {
+      id: randomUUID(),
+      sessionId,
+      startedAt,
+      endedAt: null,
+      signals: ["call"],
+      confirmedAt: null,
+      meetingId: null,
+      bufferStart: null,
+      bufferEnd: null,
+    };
+    store.putAmbientCandidate({ ...candidate, status: "candidate" });
+    store.putAmbientCandidate({ ...candidate, status: "ignored" });
+    assert.equal(store.revision(), revision);
+    store.db.exec(`
+      INSERT INTO ambient_clips VALUES ('clip', '{}');
+      INSERT INTO ambient_frames VALUES ('frame', '{}');
+      INSERT INTO ambient_transcripts VALUES ('transcript', '{}');
+      INSERT INTO ambient_events VALUES ('event', '{}');
+      INSERT INTO ambient_event_summaries VALUES ('2026-01-01', '{}');
+      INSERT INTO meta VALUES ('ambientStoppedShift', 'test');
+    `);
+    store.finishAmbientSession(sessionId);
+    assert.equal(store.revision(), revision);
+    const summary = store.summaryRevision("2026-01-01");
+    store.db.exec(
+      `INSERT INTO ambient_daily_summaries VALUES ('test', '{"date":"2026-01-01"}')`,
+    );
+    assert.notEqual(store.summaryRevision("2026-01-01"), summary);
+    assert.notEqual(
+      store.summaryRevision("2026-01-02"),
+      store.summaryRevision("2026-01-01"),
+    );
+    assert.equal(store.revision(), revision);
+  } finally {
+    store.close();
+  }
+});
+test("media membership is scoped by type and invalidated by local and external edits", () => {
+  const { store, meeting } = fixture();
+  const other = new Store(store.path);
+  try {
+    const audio = `${randomUUID()}.wav`,
+      current = `${randomUUID()}.jpg`,
+      historical = `${randomUUID()}.jpg`;
+    assert.equal(store.hasMeetingMedia("audio", audio), false);
+    store.put("meetings", {
+      ...meeting,
+      audio,
+      video: { frames: [{ file: current }] },
+      analyses: [{ visual: { frames: [{ file: historical }] } }],
+    } as Meeting);
+    assert.equal(store.hasMeetingMedia("audio", audio), true);
+    assert.equal(store.hasMeetingMedia("frames", audio), false);
+    assert.equal(store.hasMeetingMedia("frames", current), true);
+    assert.equal(store.hasMeetingMedia("frames", historical), true);
+    other.put("meetings", meeting);
+    assert.equal(store.hasMeetingMedia("audio", audio), false);
+    assert.equal(store.hasMeetingMedia("frames", current), false);
+    assert.equal(store.hasMeetingMedia("frames", historical), false);
+  } finally {
+    other.close();
+    store.close();
+  }
+});
+test("library revisions track committed SQL edits independently of reads", () => {
+  const { store } = fixture();
+  try {
+    let revision = store.revision();
+    store.db.exec("BEGIN; DELETE FROM meetings; ROLLBACK");
+    assert.equal(store.revision(), revision);
+    for (const sql of [
+      "UPDATE meetings SET data=json_set(data, '$.title', 'edited')",
+      "DELETE FROM projects",
+      "INSERT INTO jobs VALUES ('job','{}')",
+      "INSERT INTO records VALUES ('record','{}')",
+    ]) {
+      store.db.exec(sql);
+      assert.notEqual(store.revision(), revision);
+      revision = store.revision();
+      assert.equal(store.revision(), revision);
+    }
   } finally {
     store.close();
   }

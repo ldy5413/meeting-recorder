@@ -97,7 +97,11 @@ export class LocalAsr implements LocalAsrRunner {
           )
         ).toString(),
       );
-      const duration = Number(probe.format?.duration);
+      // Pipe-encoded WebM lacks a seekable duration. Ambient chunks are 30s;
+      // limit decoding even when the input omits the header field.
+      const duration = Number(
+        probe.format?.duration ?? (request.ambient ? 60 : NaN),
+      );
       if (!Number.isFinite(duration) || duration <= 0)
         throw new Error("音频时长无效");
       const wav = join(work, "audio.wav");

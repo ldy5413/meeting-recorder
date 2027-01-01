@@ -119,7 +119,10 @@ test("a minimized recorder can continue, cancel on speech and then save an unatt
   } finally {
     await app
       .evaluate(({ dialog }) => {
-        dialog.showMessageBoxSync = () => 1;
+        dialog.showMessageBox = async () => ({
+          response: 1,
+          checkboxChecked: false,
+        });
       })
       .catch(() => {});
     await app.close();

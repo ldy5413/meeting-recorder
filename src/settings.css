@@ -207,6 +207,20 @@
 .ambient-settings .ambient-summary {
   margin: 16px 0 20px;
 }
+.ambient-errors {
+  margin-bottom: 20px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.ambient-errors .service-heading {
+  margin-bottom: 12px;
+}
+.ambient-errors input[type="date"] {
+  width: auto;
+}
+.ambient-errors p {
+  margin: 4px 0 12px;
+}
 .ambient-settings .ambient-summary .form-grid {
   gap: 8px 16px;
 }

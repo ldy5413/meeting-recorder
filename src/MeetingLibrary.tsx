@@ -1,15 +1,8 @@
 import { count, uiLocale, t } from "./i18n";
-import { useEffect, useState } from "react";
-import type { Meeting, State } from "../shared/types";
-import { speakerCount } from "../shared/speakers";
+import { useEffect, useMemo, useState } from "react";
+import type { MeetingListItem, State } from "../shared/types";
 import { Icon, PageHeading } from "./AppShell";
-import { currentMinutes } from "../shared/minutes";
-import {
-  durationOf,
-  formatTime,
-  inProject,
-  meetingStatus,
-} from "./meeting-model";
+import { formatTime, inProject, meetingStatus } from "./meeting-model";
 
 export function MeetingLibrary({
   state,
@@ -27,7 +20,7 @@ export function MeetingLibrary({
   project: string;
   query: string;
   setQuery: (s: string) => void;
-  open: (m: Meeting) => void;
+  open: (m: MeetingListItem) => void;
   create: () => void;
   importMedia: () => void;
   tracking: () => void;
@@ -37,35 +30,33 @@ export function MeetingLibrary({
   const [filter, setFilter] = useState("all");
   const [limit, setLimit] = useState(50);
   useEffect(() => setLimit(50), [query]);
-  const meetings = state.meetings
-    .filter((m) => inProject(m, project))
-    .sort(
-      (a, b) =>
-        Date.parse(b.occurredAt ?? b.created) -
-        Date.parse(a.occurredAt ?? a.created),
-    );
-  const filtered = meetings.filter(
-    (m) =>
-      m.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) &&
-      (filter === "all" ||
-        (filter === "ready" ? m.segments.length > 0 : !m.segments.length)),
+  const meetings = useMemo(
+    () =>
+      state.meetings
+        .filter((m) => inProject(m, project))
+        .sort(
+          (a, b) =>
+            Date.parse(b.occurredAt ?? b.created) -
+            Date.parse(a.occurredAt ?? a.created),
+        ),
+    [state.meetings, project],
+  );
+  const filtered = useMemo(
+    () =>
+      meetings.filter(
+        (m) =>
+          m.title
+            .toLocaleLowerCase()
+            .includes(query.trim().toLocaleLowerCase()) &&
+          (filter === "all" ||
+            (filter === "ready" ? m.segmentCount > 0 : !m.segmentCount)),
+      ),
+    [meetings, query, filter],
   );
   const onboarding = !meetings.length && !query.trim();
   const featured = !query.trim() && filter === "all" ? meetings[0] : undefined;
-  const overview = featured
-    ? currentMinutes(featured)
-        ?.content.overview.map((p) => p.text)
-        .join(" ")
-    : undefined;
-  // Group adjacent segments for large meetings without dropping their durations.
-  const timeline =
-    featured?.segments.reduce<number[]>((parts, segment, index) => {
-      const bucket = Math.floor(
-        index / Math.max(1, Math.ceil(featured.segments.length / 32)),
-      );
-      parts[bucket] = (parts[bucket] ?? 0) + segment.end - segment.start;
-      return parts;
-    }, []) ?? [];
+  const overview = featured?.overview;
+  const timeline = featured?.timeline ?? [];
   const title =
     project === "unassigned"
       ? t("未归入项目")
@@ -165,14 +156,14 @@ export function MeetingLibrary({
                     {state.projects.find((p) => p.id === featured.projectId)
                       ?.name ?? t("未归入项目")}
                   </span>
-                  {!!featured.segments.length && (
-                    <> · {count("speaker", speakerCount(featured.segments))}</>
+                  {!!featured.segmentCount && (
+                    <> · {count("speaker", featured.speakerCount)}</>
                   )}
                 </div>
                 <p className="featured-excerpt">
                   {overview ||
-                    (featured.segments[0]
-                      ? `「${featured.segments[0].text}」`
+                    (featured.segmentCount
+                      ? `「${featured.firstText}」`
                       : meetingStatus(featured, state.jobs).text)}
                 </p>
                 <div className="featured-footer">
@@ -187,16 +178,14 @@ export function MeetingLibrary({
                     <div className="featured-time">
                       <span>
                         {t("转录覆盖时长")}{" "}
-                        <b className="num">
-                          {formatTime(durationOf(featured))}
-                        </b>{" "}
-                        · {count("segment", featured.segments.length)}
+                        <b className="num">{formatTime(featured.duration)}</b> ·{" "}
+                        {count("segment", featured.segmentCount)}
                       </span>
                       <div
                         className="featured-timeline"
                         role="img"
                         aria-label={t("{p0} 段原文的时长分布", {
-                          p0: featured.segments.length,
+                          p0: featured.segmentCount,
                         })}
                       >
                         {timeline.map((duration, index) => (
@@ -272,7 +261,7 @@ export function MeetingLibrary({
                             {new Date(
                               m.occurredAt ?? m.created,
                             ).toLocaleDateString(uiLocale())}{" "}
-                            · {count("segment", m.segments.length)}
+                            · {count("segment", m.segmentCount)}
                           </small>
                         </span>
                       </span>
@@ -284,8 +273,8 @@ export function MeetingLibrary({
                         {status.text}
                       </span>
                       <span className="num meeting-duration">
-                        {durationOf(m)
-                          ? formatTime(durationOf(m))
+                        {m.duration
+                          ? formatTime(m.duration)
                           : m.video?.duration
                             ? formatTime(m.video.duration)
                             : "—"}

@@ -1,13 +1,18 @@
 import { _electron as electron } from "@playwright/test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 const executablePath = resolve(process.argv[2]);
+const root = mkdtempSync(join(tmpdir(), "meeting-packaged-"));
+writeFileSync(
+  join(root, "settings.json"),
+  JSON.stringify({ uiLanguage: "zh-CN" }),
+);
 const app = await electron.launch({
   executablePath,
   env: {
     ...process.env,
-    MEETING_DATA_DIR: mkdtempSync(join(tmpdir(), "meeting-packaged-")),
+    MEETING_DATA_DIR: root,
   },
 });
 try {

@@ -268,6 +268,42 @@ export const messages = {
   请新建会议导入: "Import into a new meeting",
   继续录制: "Keep recording",
   保存并退出: "Save and quit",
+  后台继续记录: "Keep recording in the background",
+  停止并退出: "Stop and quit",
+  "全天记录已开启。关闭窗口后是否继续在托盘运行？":
+    "The ambient work log is on. Keep running in the tray after closing this window?",
+  "后台模式会按设置采集麦克风、系统声音和屏幕截图。可从托盘暂停或停止。":
+    "Background capture includes microphone, system audio and screenshots according to your settings. Pause or stop it from the tray.",
+  "Windows 采集助手中断，请检查默认麦克风和扬声器":
+    "Windows capture stopped. Check your default microphone and speakers.",
+  麦克风音频数据持续中断: "Microphone audio stopped arriving.",
+  音频设备时间戳异常: "Audio device timestamps are unavailable or invalid.",
+  "磁盘空间不足，录音未完整保存":
+    "Not enough disk space. The recording was not saved in full.",
+  "录音写入失败，音频可能不完整":
+    "Recording write failed. Audio may be incomplete.",
+  "系统时间已变更，已中断全天采集":
+    "The system clock changed. Ambient capture was interrupted.",
+  "全天采集收尾超时，尾段可能未保存":
+    "Finishing ambient capture timed out. The last clip might not have been saved.",
+  "Windows 采集助手超时": "The Windows capture helper timed out.",
+  "Windows 默认音频设备已切换": "The default Windows audio device changed.",
+  麦克风音频读取失败: "Could not read microphone audio.",
+  系统声音读取失败: "Could not read system audio.",
+  音频采集时钟或设备缓冲区超限: "The capture clock or device buffer overran.",
+  音频传输积压超限: "The audio transfer queue filled up.",
+  "无法检查 Windows 默认音频设备":
+    "Could not check the default Windows audio devices.",
+  "无法启动 Windows 音频设备": "Could not start the Windows audio devices.",
+  "无法启动 Windows 默认麦克风，请检查输入设备和麦克风权限":
+    "Could not start the default Windows microphone. Check your input device and microphone permissions.",
+  "无法采集系统声音，请检查 Windows 默认播放设备":
+    "Could not capture system audio. Check your default Windows playback device.",
+  "显示器映射已变化，跳过本次截图":
+    "Display mapping changed. Screenshot skipped.",
+  "显示器已变更，跳过本次截图": "Displays changed. Screenshot skipped.",
+  截图遮罩无法匹配显示器: "Could not match the screenshot mask to a display.",
+  "Windows 屏幕采集失败": "Windows screen capture failed.",
   "录像仍在录制或整理，是否保存并退出？":
     "Video is still recording or finalizing. Save and quit?",
   继续录音: "Keep recording audio",
@@ -886,6 +922,13 @@ export const messages = {
   恢复记录: "Resume capture",
   正在采集: "Capturing",
   采集异常: "Capture error",
+  采集异常统计: "Capture errors",
+  采集已中断: "Capture interrupted",
+  "Windows 采集助手不可用": "Windows capture helper unavailable",
+  "共 {p0} 次": "Total: {p0}",
+  "{p0} 次": "Count: {p0}",
+  当天没有采集异常: "No capture errors on this date.",
+  无法读取采集异常记录: "Could not load capture errors.",
   等待设备: "Waiting for devices",
   正在停止: "Stopping",
   屏幕变化: "Screen changes",

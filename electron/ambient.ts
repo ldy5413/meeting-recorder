@@ -1,4 +1,11 @@
 import { desktopCapturer, nativeImage, powerMonitor } from "electron";
+import {
+  captureNow,
+  mapDisplays,
+  nativeRequest,
+  syntheticCapture,
+  useNativeCapture,
+} from "./native-worker";
 import { randomUUID } from "node:crypto";
 import {
   mkdirSync,
@@ -38,13 +45,13 @@ type Runtime = {
   audioSeq: number;
   screenshotTimer?: ReturnType<typeof setInterval>;
   windowTimer?: ReturnType<typeof setInterval>;
-  manual?: boolean;
   started?: boolean;
   checking?: boolean;
   generation: number;
   activity?: AmbientClip["activity"];
   pauseBoundary?: {
     at: string;
+    monotonic: number;
     activity: AmbientClip["activity"];
     discardTail: boolean;
   };
@@ -54,6 +61,11 @@ type Runtime = {
 
 export class AmbientService {
   private runtime?: Runtime;
+  // A device or encoder failure ends the runtime, not the user's pause.
+  private manual = false;
+  get manuallyPaused() {
+    return this.manual;
+  }
   private locked = false;
   private inCall = false;
   private stoppingInterrupted = false;
@@ -101,7 +113,7 @@ export class AmbientService {
       resumeAfterMeeting:
         this.meetingActive &&
         !!this.runtime &&
-        !this.runtime.manual &&
+        !this.manual &&
         this.runtime.status !== "stopping",
     };
   }
@@ -111,8 +123,7 @@ export class AmbientService {
     if (this.meetingActive === active) return;
     this.meetingActive = active;
     const runtime = this.runtime;
-    if (active && runtime && !runtime.manual)
-      this.hold(runtime, "paused", true);
+    if (active && runtime && !this.manual) this.hold(runtime, "paused", true);
     else if (!active) void this.updateWindow();
     this.statusChanged();
   }
@@ -128,19 +139,7 @@ export class AmbientService {
   summary(): AmbientSummary {
     const sessionId = this.runtime?.sessionId ?? this.lastSummary.sessionId;
     if (!sessionId) return this.lastSummary;
-    const clips = this.store.ambientClips(sessionId);
-    const frames = this.store.ambientFrames(sessionId);
-    this.lastSummary = {
-      sessionId,
-      audioClipCount: clips.length,
-      screenshotCount: frames.length,
-      transcriptCount: this.store
-        .ambientTranscripts(sessionId)
-        .filter((transcript) => transcript.status === "complete").length,
-      totalBytes: clips.reduce((total, clip) => total + clip.bytes, 0),
-      lastAudioAt: clips.at(-1)?.endedAt ?? null,
-      lastScreenshotAt: frames.at(-1)?.capturedAt ?? null,
-    };
+    this.lastSummary = this.store.ambientSummary(sessionId);
     return this.lastSummary;
   }
 
@@ -148,6 +147,7 @@ export class AmbientService {
     if (this.runtime) return this.state();
     const settings = this.settings().ambient ?? ambientDefaults;
     const session = this.store.createAmbientSession(settings);
+    this.manual = false;
     const runtime: Runtime = {
       sessionId: session.id,
       status: "starting",
@@ -188,6 +188,8 @@ export class AmbientService {
       return this.state();
     }
     this.send({ action: "stop" });
+    // NativeAmbient owns its total drain/encode deadline and acknowledges stop.
+    if (useNativeCapture()) return this.state();
     runtime.stopTimer = setTimeout(() => this.finishStop(true), 5000);
     runtime.stopTimer.unref();
     return this.state();
@@ -195,7 +197,7 @@ export class AmbientService {
 
   pause() {
     if (this.runtime) {
-      this.runtime.manual = true;
+      this.manual = true;
       this.hold(this.runtime, "paused");
     }
     return this.state();
@@ -203,14 +205,14 @@ export class AmbientService {
 
   resume() {
     if (this.meetingActive) return this.state();
-    if (this.runtime) this.runtime.manual = false;
+    if (this.runtime) this.manual = false;
     void this.updateWindow();
     return this.state();
   }
 
   screenLocked(locked: boolean) {
     this.locked = locked;
-    if (locked && this.runtime && !this.runtime.manual)
+    if (locked && this.runtime && !this.manual)
       this.hold(this.runtime, "locked");
     else void this.updateWindow();
   }
@@ -227,6 +229,7 @@ export class AmbientService {
     if (wasActive)
       runtime.pauseBoundary = {
         at: this.current.pausedAt,
+        monotonic: captureNow(),
         activity: runtime.activity,
         discardTail: reason !== "idle" && !forMeeting,
       };
@@ -262,6 +265,7 @@ export class AmbientService {
     endedAt: string,
     data: Uint8Array,
     vad: AmbientClip["vad"],
+    native?: { start: number; end: number },
   ) {
     const runtime = this.assertActive(sessionId);
     if (seq !== runtime.audioSeq)
@@ -274,13 +278,16 @@ export class AmbientService {
     // crossing a privacy boundary before writing any bytes or queuing transcription.
     if (
       boundary &&
-      (startedAt >= boundary.at ||
-        (boundary.discardTail && endedAt >= boundary.at))
+      (native
+        ? native.start >= boundary.monotonic ||
+          (boundary.discardTail && native.end >= boundary.monotonic)
+        : startedAt >= boundary.at ||
+          (boundary.discardTail && endedAt >= boundary.at))
     ) {
       runtime.audioSeq++;
       return;
     }
-    if (boundary && endedAt > boundary.at) endedAt = boundary.at;
+    if (!native && boundary && endedAt > boundary.at) endedAt = boundary.at;
     const directory = this.audioDirectory(sessionId);
     const file = `${sessionId}-${seq}.webm`;
     const path = join(directory, file);
@@ -311,23 +318,15 @@ export class AmbientService {
   resumeTranscriptions() {
     const prefs = this.settings().ambient ?? ambientDefaults;
     if (!prefs.transcriptionEnabled || !this.localAsr) return;
-    const transcripts = this.store.ambientTranscripts();
-    const byClip = new Set(transcripts.map((transcript) => transcript.clipId));
-    for (const clip of this.store.ambientClips()) {
-      if (clip.vad === "speech" && !byClip.has(clip.id))
-        void this.enqueueTranscript(clip);
+    const { missing, pending } = this.store.pendingAmbientAudio();
+    for (const clip of missing) void this.enqueueTranscript(clip);
+    for (const { transcript, clip } of pending) {
+      transcript.status = "queued";
+      transcript.error = null;
+      transcript.updatedAt = new Date().toISOString();
+      this.store.putAmbientTranscript(transcript);
+      if (clip) void this.enqueueTranscript(clip, transcript);
     }
-    for (const transcript of transcripts)
-      if (transcript.status === "queued" || transcript.status === "running") {
-        transcript.status = "queued";
-        transcript.error = null;
-        transcript.updatedAt = new Date().toISOString();
-        this.store.putAmbientTranscript(transcript);
-        const clip = this.store
-          .ambientClips()
-          .find((item) => item.id === transcript.clipId);
-        if (clip) void this.enqueueTranscript(clip, transcript);
-      }
   }
 
   private enqueueTranscript(clip: AmbientClip, existing?: AmbientTranscript) {
@@ -556,10 +555,11 @@ export class AmbientService {
   private async stopAndWait() {
     if (!this.runtime) return;
     this.stop();
-    const deadline = Date.now() + 6000;
-    while (this.runtime && Date.now() < deadline)
+    const deadline = performance.now() + (useNativeCapture() ? 16000 : 6000);
+    while (this.runtime && performance.now() < deadline)
       await new Promise((resolve) => setTimeout(resolve, 50));
-    if (this.runtime) throw new Error("全天记录没有及时停止，未提升会议候选");
+    if (this.runtime || this.current.status === "error")
+      throw new Error("全天记录没有及时停止，未提升会议候选");
   }
 
   audioError(sessionId: string, message: string) {
@@ -631,7 +631,7 @@ export class AmbientService {
       !runtime ||
       runtime.checking ||
       this.meetingActive ||
-      runtime.manual ||
+      this.manual ||
       runtime.status === "stopping"
     )
       return;
@@ -654,7 +654,7 @@ export class AmbientService {
       : prefs.excludedWindows.length > 0;
     const idleSeconds = powerMonitor.getSystemIdleTime();
     const next = captureMode(
-      !!runtime.manual,
+      !!this.manual,
       this.locked || powerMonitor.getSystemIdleState(300) === "locked",
       excluded,
       idleSeconds,
@@ -689,10 +689,16 @@ export class AmbientService {
     if (!runtime || runtime.status !== "recording") return;
     const generation = runtime.generation;
     try {
-      const sources = await desktopCapturer.getSources({
-        types: ["screen"],
-        thumbnailSize: { width: 1600, height: 900 },
-      });
+      const before = this.settings().ambient ?? ambientDefaults;
+      if (before.excludedWindows.length) {
+        const active = await readActiveWindow();
+        if (this.runtime !== runtime || generation !== runtime.generation)
+          return;
+        if (!active || matchesAmbientWindow(active, before.excludedWindows))
+          return this.hold(runtime, "excluded");
+      }
+      const regions = before.redactedRegions;
+      const sources = await captureDisplays(regions);
       if (
         this.runtime !== runtime ||
         generation !== runtime.generation ||
@@ -713,18 +719,19 @@ export class AmbientService {
           return;
         }
       }
+      if (
+        !settings.enabled ||
+        !settings.consent ||
+        JSON.stringify(regions) !== JSON.stringify(settings.redactedRegions) ||
+        powerMonitor.getSystemIdleState(300) === "locked"
+      )
+        return;
       for (const source of sources) {
-        const size = source.thumbnail.getSize();
-        if (!size.width || !size.height) continue;
-        const image = redact(
-          source.thumbnail,
-          source.id,
-          settings.redactedRegions,
-        );
+        if (!source.width || !source.height) continue;
         const file = `${runtime.sessionId}-${randomUUID()}.jpg`;
         writeFileSync(
           join(this.frameDirectory(runtime.sessionId), file),
-          image.toJPEG(82),
+          source.jpeg,
           {
             flag: "wx",
           },
@@ -736,8 +743,8 @@ export class AmbientService {
           displayName: source.name,
           file,
           capturedAt: new Date().toISOString(),
-          width: size.width,
-          height: size.height,
+          width: source.width,
+          height: source.height,
           excluded: false,
         };
         this.store.putAmbientFrame(frame);
@@ -813,6 +820,43 @@ export class AmbientService {
       /* The next cleanup can retry a file on a temporarily unavailable path. */
     }
   }
+}
+
+async function captureDisplays(regions: AmbientSettings["redactedRegions"]) {
+  if (syntheticCapture()) return [];
+  const native = useNativeCapture();
+  const sources = await desktopCapturer.getSources({
+    types: ["screen"],
+    thumbnailSize: native
+      ? { width: 0, height: 0 }
+      : { width: 1600, height: 900 },
+  });
+  if (!native)
+    return sources.map(({ id, name, thumbnail }) => ({
+      id,
+      name,
+      ...thumbnail.getSize(),
+      jpeg: redact(thumbnail, id, regions).toJPEG(82),
+    }));
+  const { screen } = await import("electron");
+  const physical = (await nativeRequest("monitors")) as Electron.Rectangle[];
+  const displays = mapDisplays(
+    sources,
+    screen.getAllDisplays(),
+    physical,
+    (rect) => screen.screenToDipRect(null, rect),
+  );
+  const frames = (await nativeRequest("screens", { displays, regions })) as {
+    id: string;
+    name: string;
+    width: number;
+    height: number;
+    jpeg: string;
+  }[];
+  return frames.map((frame) => ({
+    ...frame,
+    jpeg: Buffer.from(frame.jpeg, "base64"),
+  }));
 }
 
 function redact(

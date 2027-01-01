@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { basicMinutes, checkedBrief } from "../shared/basic-minutes";
+import { Store } from "../electron/store";
 import {
   jobFailureHint,
   meetingStatus,
@@ -146,6 +147,31 @@ test("a checked brief shows unresolved actions separately and never overrides a 
   assert.equal(checkedBrief(meeting, analysis, [job]), undefined);
 });
 
+test("cached library badge follows synthesis changes without a meeting edit", () => {
+  const { meeting, job } = fixture();
+  const store = new Store(":memory:");
+  try {
+    store.put("meetings", meeting);
+    const badge = () =>
+      meetingStatus(store.meetingList(store.jobViews())[0], store.jobViews())
+        .text;
+    assert.equal(badge(), "基础版纪要");
+    job.brief = {
+      items: [
+        { headings: ["决定"], point: { text: "保留接口", sourceIndices: [4] } },
+      ],
+      rejected: 1,
+      missing: [2],
+    };
+    store.put("jobs", job);
+    assert.equal(badge(), "精简版纪要");
+    job.status = "cancelled";
+    store.put("jobs", job);
+    assert.equal(badge(), "基础版纪要");
+  } finally {
+    store.close();
+  }
+});
 test("stale or empty analyses never yield basic minutes, and a failed update preserves official minutes", () => {
   const { meeting, analysis, job } = fixture();
   meeting.version++;

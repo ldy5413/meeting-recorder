@@ -134,15 +134,84 @@ test("project switches split sustained work, not file switches or a brief absenc
   assert.equal(events[0].category, "development");
 });
 
-test("pause, lock, exclusion, idle, unknown data, missing time and session changes cannot be filled in", () => {
-  for (const kind of [
-    "pause",
-    "locked",
-    "excluded",
-    "idle",
-    "unknown",
-    "error",
+function idle(start: number, end: number, sessionId = "s"): Activity {
+  const a = activity(start, end, "", undefined, "idle");
+  const { id, startedAt, endedAt } = a.evidence[0];
+  a.evidence = [
+    {
+      id,
+      kind: "event",
+      startedAt,
+      endedAt,
+      title: "",
+      detail: "",
+      event: { id, at: startedAt, sessionId, kind: "idle" },
+    },
+  ];
+  return a;
+}
+
+test("a short idle joins both work periods, retaining detail but not weighting the category", () => {
+  const list = [
+    activity(0, 15, "Code"),
+    activity(15, 19, "", undefined, "quiet"),
+    idle(19, 25),
+    activity(25, 29, "Chrome"),
+  ];
+  const events = activityEvents(list);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].category, "development");
+  assert.deepEqual(
+    events[0].activityIds,
+    list.map((a) => a.id),
+  );
+  assert.equal(events[0].end - events[0].start, 29 * minute);
+  assert.equal(
+    activityEvents([
+      activity(0, 20, "Code"),
+      idle(20, 34),
+      activity(34, 55, "Chrome"),
+    ]).length,
+    1,
+  );
+});
+
+test("15 minutes of idle, a different session or a missing interval cannot bridge work", () => {
+  const left = activity(0, 19, "Code");
+  for (const [gap, right] of [
+    [idle(19, 34), activity(34, 38, "Code")],
+    [idle(19, 25, "other"), activity(25, 29, "Code")],
+    [idle(19, 25), activity(30, 34, "Code")],
   ] as const) {
+    assert.deepEqual(
+      activityEvents([left, gap, right]).map((e) => e.category),
+      ["development", "idle", "development"],
+    );
+  }
+});
+
+test("diagnostic errors do not interrupt the calendar or split a short tail", () => {
+  const before = activity(0, 23, "Code").evidence[0];
+  const after = activity(23, 25, "Code").evidence[0];
+  const calendar = activityCalendar([
+    before,
+    {
+      kind: "event",
+      id: "err",
+      title: "error",
+      detail: "capture failed",
+      startedAt: after.startedAt,
+      endedAt: null,
+      event: { id: "err", sessionId: "s", kind: "error", at: after.startedAt },
+    },
+    after,
+  ]);
+  assert.equal(calendar.length, 1);
+  assert.deepEqual(calendar[0].evidence, [before, after]);
+});
+
+test("pause, lock, exclusion, unknown data, missing time and session changes cannot be filled in", () => {
+  for (const kind of ["pause", "locked", "excluded", "unknown"] as const) {
     const list = [
       activity(0, 6, "Code"),
       activity(6, 9, "", undefined, kind),
@@ -188,6 +257,15 @@ test("two consecutive named meetings are distinct and a short meeting cannot ren
   assert.deepEqual(
     events.map((e) => e.meetingTitle),
     ["Design", "Hiring"],
+  );
+  const withIdle = activityEvents([
+    meeting(0, 45, "Design"),
+    idle(45, 51),
+    meeting(51, 90, "Hiring"),
+  ]);
+  assert.deepEqual(
+    withIdle.map((e) => e.category),
+    ["meeting", "idle", "meeting"],
   );
   const [withPrelude] = activityEvents([
     activity(0, 10, "Outlook"),

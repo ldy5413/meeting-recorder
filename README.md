@@ -31,7 +31,7 @@ You're leading the meeting next Monday. Open the project to pick up where the te
 
 ## Get started
 
-The Windows installer includes the transcription runtime and FFmpeg. You don't need to install Python or CUDA. The installer is unsigned. Before running it, open PowerShell in your downloads folder and compare `Get-FileHash .\Meeting-Recorder-Setup.exe -Algorithm SHA256` with the linked `.sha256` file.
+The Windows installer includes the native capture helper, transcription runtime and FFmpeg. You don't need to install Rust, Python or CUDA. The installer is unsigned. Before running it, open PowerShell in your downloads folder and compare `Get-FileHash .\Meeting-Recorder-Setup.exe -Algorithm SHA256` with the linked `.sha256` file.
 
 ### Record your first meeting locally
 
@@ -48,6 +48,8 @@ The Windows installer includes the transcription runtime and FFmpeg. You don't n
 ### Turn an impromptu conversation into a meeting
 
 On Windows, the **Ambient work log** is off by default. **You can only recover a conversation if capture was already running and usable audio is available.** It saves microphone and system audio in clips and takes periodic screenshots of every display. It doesn't record continuous video. Get consent first and review window exclusions, screenshot redactions and retention settings.
+
+When you close the main window during an ambient session, choose whether to continue in the tray, stop and quit, or cancel. Continuing releases the window, not the main process. Use the tray to pause, stop, reopen or quit. See [Windows capture and verification](docs/windows-capture.md).
 
 In **All-day workspace**, choose a date and select **Create meeting from a time range**. Preview the audio and choose whether to keep the screenshots. The meeting gets its own copy of the media, so you can still play it after the original clips expire. See the [time range guide](docs/usage.md#从全天记录补建会议).
 
@@ -69,7 +71,7 @@ Speaker labels group similar voices and cannot establish identity. Models can mi
 
 ## Run from source
 
-Use **Node.js 24** and npm. Building the Windows transcription runtime also requires **Python 3.12**.
+Use **Node.js 24** and npm. On Windows x64, install **Rust** with Cargo on `PATH` and **Python 3.12** for the transcription runtime. Use the default MSVC toolchain with Visual Studio C++ Build Tools and the Windows SDK, or the `x86_64-pc-windows-gnu` toolchain with a compatible linker and assembler (see [the Windows build notes](docs/windows-capture.md)). `npm run build` uses the active toolchain and `native/Cargo.lock` to build `.local/bundled/meeting-capture.exe`. It honors `CARGO_TARGET_DIR`. Other platforms skip the Rust build.
 
 ```sh
 git clone https://github.com/ldy5413/meeting-recorder.git
