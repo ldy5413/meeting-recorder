@@ -72,6 +72,14 @@ const english: Record<string, string> = {
   完成事项: "Accomplishments",
   限制: "Limitations",
   启用环境音频自动转写: "Enable automatic ambient audio transcription",
+  我同意将新录制的含人声片段自动上传到远程转写服务:
+    "I agree to automatically upload new clips containing speech to the remote transcription service",
+  "勾选后，远程服务会收到含人声的麦克风和系统音频片段，不含截图或窗口标题。不会自动补传历史录音，远程失败时不会改用本地转写。":
+    "When enabled, the service receives microphone and system audio clips containing speech, without screenshots or window titles. Older recordings are never uploaded automatically. Remote failures do not trigger local transcription.",
+  "请先在“服务与权限”配置远程转写并允许发送数据。":
+    "Configure remote transcription and allow data sharing under Services and permissions first.",
+  "转写地址已更改，上传已暂停。请取消勾选后重新确认新地址。":
+    "The service address changed. Uploads are paused. Uncheck this option and confirm the new address.",
   "设置主要影响开启后的新片段；应用恢复时会补扫尚未入队的人声片段。":
     "This setting primarily applies to new clips; on recovery, speech clips that were never queued are scanned and queued.",
   环境转写语言: "Ambient transcription language",
@@ -248,6 +256,7 @@ export function AmbientSettingsPanel({
       setDraft(next);
       setMessage(text("配置已保存"));
     } catch (error) {
+      setDraft(current);
       setMessage((error as Error).message);
     } finally {
       setSaving(false);
@@ -260,6 +269,11 @@ export function AmbientSettingsPanel({
   };
   const status = state.ambient?.status ?? "off";
   const active = status !== "off" && status !== "error";
+  const { asrMode, asrUrl, asrProtocol, asrModel, consent } = state.settings;
+  const remoteReady =
+    asrMode === "remote" &&
+    consent &&
+    (asrProtocol !== "openai" || !!asrModel?.trim());
 
   const statusText = state.ambient?.resumeAfterMeeting
     ? t("会议结束后自动恢复")
@@ -538,11 +552,56 @@ export function AmbientSettingsPanel({
           />
           {text("启用环境音频自动转写")}
         </label>
+        {draft.transcriptionEnabled && (
+          <strong>
+            {t("转写方式")} ·{" "}
+            {draft.remoteAsrUrl
+              ? t("外部转写服务")
+              : `${t("内置本地转写")} (CPU)`}
+          </strong>
+        )}
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={!!draft.remoteAsrUrl}
+            disabled={
+              saving ||
+              active ||
+              (!draft.remoteAsrUrl &&
+                (!draft.transcriptionEnabled || !remoteReady))
+            }
+            onChange={(event) =>
+              update({
+                remoteAsrUrl: event.target.checked ? asrUrl : undefined,
+              })
+            }
+          />
+          {text("我同意将新录制的含人声片段自动上传到远程转写服务")}
+        </label>
         <p className="muted">
-          {t(
-            "只转写有人说话的片段。转写结果保留在本机，标为未核对，不会写入正式会议纪要。原始音频不会自动上传。",
+          {!remoteReady
+            ? text("请先在“服务与权限”配置远程转写并允许发送数据。")
+            : `${asrUrl} · ${asrProtocol === "openai" ? asrModel : "/jobs"}`}
+          {draft.remoteAsrUrl && draft.remoteAsrUrl !== asrUrl && (
+            <span role="alert">
+              {text("转写地址已更改，上传已暂停。请取消勾选后重新确认新地址。")}
+            </span>
           )}
         </p>
+        {remoteReady && (
+          <p className="muted">
+            {text(
+              "勾选后，远程服务会收到含人声的麦克风和系统音频片段，不含截图或窗口标题。不会自动补传历史录音，远程失败时不会改用本地转写。",
+            )}
+          </p>
+        )}
+        {!draft.remoteAsrUrl && (
+          <p className="muted">
+            {t(
+              "只转写有人说话的片段。转写结果保留在本机，标为未核对，不会写入正式会议纪要。原始音频不会自动上传。",
+            )}
+          </p>
+        )}
         <label>
           {text("环境转写语言")}
           <select
@@ -558,29 +617,33 @@ export function AmbientSettingsPanel({
             <option value="en">{text("英文")}</option>
           </select>
         </label>
-        <details>
-          <summary>{t("高级选项 · 转写处理器")}</summary>
-          <label>
-            {text("转写推理")}
-            <select
-              value={draft.transcriptionProvider}
-              disabled={saving || active}
-              onChange={(event) =>
-                update({
-                  transcriptionProvider: event.target.value as "auto" | "cpu",
-                })
-              }
-            >
-              <option value="auto">{text("自动（当前安装包回退 CPU）")}</option>
-              <option value="cpu">{text("仅 CPU")}</option>
-            </select>
-          </label>
-          <p>
-            {text(
-              "设置主要影响开启后的新片段；应用恢复时会补扫尚未入队的人声片段。",
-            )}
-          </p>
-        </details>
+        {!draft.remoteAsrUrl && (
+          <details>
+            <summary>{t("高级选项 · 转写处理器")}</summary>
+            <label>
+              {text("转写推理")}
+              <select
+                value={draft.transcriptionProvider}
+                disabled={saving || active}
+                onChange={(event) =>
+                  update({
+                    transcriptionProvider: event.target.value as "auto" | "cpu",
+                  })
+                }
+              >
+                <option value="auto">
+                  {text("自动（当前安装包回退 CPU）")}
+                </option>
+                <option value="cpu">{text("仅 CPU")}</option>
+              </select>
+            </label>
+            <p>
+              {text(
+                "设置主要影响开启后的新片段；应用恢复时会补扫尚未入队的人声片段。",
+              )}
+            </p>
+          </details>
+        )}
       </section>
       <section className="service-group">
         <h3>{t("事件摘要")}</h3>

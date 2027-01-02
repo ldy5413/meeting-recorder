@@ -7,6 +7,10 @@ import test, { type TestContext } from "node:test";
 import { ambientDefaults } from "../shared/ambient";
 import { AmbientCandidateTracker } from "../shared/ambient-candidate";
 import { Store } from "../electron/store";
+import { Services } from "../electron/services";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import type { Settings } from "../shared/types";
 import { wavHeader } from "../electron/audio";
 
 // Keep the session locked: no desktop or real audio input, only synthetic pre-lock chunks.
@@ -52,6 +56,250 @@ function fixture(t: TestContext) {
   const at = (ms: number) => new Date(Date.UTC(2020, 1, 1) + ms).toISOString();
   return { root, store, service, release, id, at };
 }
+
+async function remoteFixture(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "ambient-remote-"));
+  const store = new Store(join(root, "library.sqlite"));
+  const requests: { path: string; auth?: string; body: string }[] = [];
+  const jobId = crypto.randomUUID();
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    requests.push({
+      path: req.url!,
+      auth: req.headers.authorization,
+      body: Buffer.concat(chunks).toString("latin1"),
+    });
+    if (req.headers.authorization === "Bearer wait") {
+      server.emit("uploaded");
+      return;
+    }
+    if (req.headers.authorization !== "Bearer test") {
+      res.writeHead(401).end();
+    } else if (req.url === "/jobs") {
+      res.end(JSON.stringify({ id: jobId }));
+    } else {
+      res.end(
+        JSON.stringify({
+          status: "complete",
+          segments: [
+            {
+              id: crypto.randomUUID(),
+              start: 0,
+              end: 1,
+              speaker: "SPEAKER_00",
+              text: "synthetic",
+            },
+          ],
+        }),
+      );
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const asrUrl = `http://127.0.0.1:${address.port}`;
+  const prefs = {
+    ...ambientDefaults,
+    enabled: true,
+    consent: true,
+    transcriptionEnabled: true,
+    remoteAsrUrl: asrUrl as string | undefined,
+  };
+  const config: Settings = {
+    ambient: prefs,
+    asrUrl,
+    asrMode: "remote",
+    asrProtocol: "openai",
+    asrModel: "test-model",
+    consent: true,
+    baseUrl: asrUrl,
+    model: "",
+    contextBudget: 4096,
+  };
+  let key = "test";
+  const services = new Services(
+    store,
+    root,
+    () => config,
+    () => key,
+  );
+  let localCalls = 0;
+  const service = new AmbientService(
+    store,
+    () => root,
+    () => config,
+    () => {},
+    {
+      run: async () => {
+        localCalls++;
+        return { segments: [] };
+      },
+    },
+    undefined,
+    services.transcribeAmbient.bind(services),
+  );
+  const id = service.start().sessionId!;
+  const audio = Buffer.concat([wavHeader(32000, 16000), Buffer.alloc(32000)]);
+  let seq = 0;
+  const append = () => {
+    const start = new Date(1000 * seq).toISOString();
+    return service.appendAudio(
+      id,
+      seq++,
+      start,
+      new Date(1000 * seq).toISOString(),
+      audio,
+      "speech",
+    )!;
+  };
+  t.after(async () => {
+    service.stop();
+    service.cancelRemoteTranscriptions();
+    await service["transcriptionTail"];
+    server.close();
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+    assert.equal(localCalls, 0);
+  });
+  return {
+    service,
+    store,
+    append,
+    requests,
+    prefs,
+    config,
+    jobId,
+    server,
+    setKey: (value: string) => {
+      key = value;
+    },
+  };
+}
+
+test("ambient OpenAI sends only a FLAC clip, fails closed on 401 and allows manual retry", async (t) => {
+  const { service, store, append, requests, setKey } = await remoteFixture(t);
+  setKey("invalid");
+  const clip = append();
+  await service["transcriptionTail"];
+  const failed = store.ambientTranscriptForClip(clip.id)!;
+  assert.equal(failed.status, "failed");
+  assert.match(failed.error!, /401/);
+  setKey("test");
+  service.retryTranscript(failed.id);
+  await service["transcriptionTail"];
+  const result = store.ambientTranscriptForClip(clip.id)!;
+  assert.equal(result.status, "complete");
+  assert.equal(result.provider, "remote");
+  assert.equal(result.model, "test-model");
+  assert.equal(result.text, "synthetic");
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].path, "/v1/audio/transcriptions");
+  assert.equal(requests[1].auth, "Bearer test");
+  assert.match(requests[1].body, /audio\/flac\r\n\r\nfLaC/);
+  assert.match(requests[1].body, /test-model/);
+  assert.doesNotMatch(requests[1].body, /name="(context_info|prompt)"/);
+});
+
+test(
+  "revocation cancels a pending response and blocks the next queued upload",
+  { timeout: 15000 },
+  async (t) => {
+    const { service, store, append, server, setKey, requests } =
+      await remoteFixture(t);
+    setKey("wait");
+    const received = once(server, "uploaded");
+    const first = append();
+    const second = append();
+    await received;
+    service.cancelRemoteTranscriptions();
+    await service["transcriptionTail"];
+    for (const clip of [first, second])
+      assert.equal(store.ambientTranscriptForClip(clip.id)?.status, "failed");
+    assert.equal(requests.length, 1);
+  },
+);
+
+test(
+  "a timed out ambient request leaves the queue available for the next clip",
+  { timeout: 15000 },
+  async (t) => {
+    const { service, store, append, server, setKey } = await remoteFixture(t);
+    const timeout = new AbortController();
+    t.mock.method(AbortSignal, "timeout", () => timeout.signal);
+    setKey("wait");
+    const received = once(server, "uploaded");
+    const first = append();
+    await received;
+    timeout.abort(new DOMException("Timed out", "TimeoutError"));
+    await service["transcriptionTail"];
+    assert.equal(store.ambientTranscriptForClip(first.id)?.status, "failed");
+    t.mock.restoreAll();
+    setKey("test");
+    const next = append();
+    await service["transcriptionTail"];
+    assert.equal(store.ambientTranscriptForClip(next.id)?.status, "complete");
+  },
+);
+
+test("ambient jobs protocol posts audio and fetches the remote segments", async (t) => {
+  const { service, store, append, config, requests, jobId } =
+    await remoteFixture(t);
+  config.asrProtocol = "jobs";
+  const clip = append();
+  await service["transcriptionTail"];
+  assert.deepEqual(
+    requests.map((r) => r.path),
+    ["/jobs", `/jobs/${jobId}`],
+  );
+  assert.match(requests[0].body, /name="audio"/);
+  assert.equal(store.ambientTranscriptForClip(clip.id)?.text, "synthetic");
+});
+
+test("remote opt-in skips historical speech and interrupted uploads, and binds retry to its destination", async (t) => {
+  const { service, store, append, prefs, requests } = await remoteFixture(t);
+  prefs.transcriptionEnabled = false;
+  const old = append();
+  prefs.transcriptionEnabled = true;
+  const clip = append();
+  service.cancelRemoteTranscriptions();
+  await service["transcriptionTail"];
+  const interrupted = store.ambientTranscriptForClip(clip.id)!;
+  assert.equal(interrupted.status, "failed");
+  store.putAmbientTranscript({ ...interrupted, status: "running" });
+  service.resumeTranscriptions();
+  await service["transcriptionTail"];
+  assert.equal(store.ambientTranscriptForClip(old.id), undefined);
+  assert.equal(store.ambientTranscriptForClip(clip.id)?.status, "failed");
+  store.putAmbientTranscript({
+    ...interrupted,
+    provider: "cpu",
+    remoteUrl: undefined,
+    protocol: undefined,
+    status: "queued",
+  });
+  service.resumeTranscriptions();
+  await service["transcriptionTail"];
+  const local = store.ambientTranscriptForClip(clip.id)!;
+  assert.equal(local.provider, "cpu");
+  assert.equal(local.status, "failed");
+  assert.throws(() => service.retryTranscript(local.id));
+  store.putAmbientTranscript(interrupted);
+  prefs.remoteAsrUrl = "http://127.0.0.1:12345";
+  assert.throws(() => service.retryTranscript(interrupted.id));
+  assert.equal(requests.length, 0);
+});
+
+test("ambient remote checks consent again after encoding, before upload", async (t) => {
+  const { service, store, append, config, requests } = await remoteFixture(t);
+  const clip = append();
+  await new Promise((resolve) => setImmediate(resolve));
+  config.consent = false;
+  await service["transcriptionTail"];
+  assert.equal(store.ambientTranscriptForClip(clip.id)?.status, "failed");
+  assert.equal(requests.length, 0);
+});
 
 test("a manual pause survives an interrupted session until explicit restart", (t) => {
   const { service, id } = fixture(t);

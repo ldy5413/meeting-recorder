@@ -481,7 +481,23 @@ export async function speechAudio(
   const output = join(audioDir, `${meeting.id}-speech.${format}`);
   if (existsSync(output) && (await stat(output)).size > 44) return output;
   const temporary = `${output}.tmp`;
-  await mediaCommand(
+  await encodeSpeechAudio(
+    join(audioDir, meeting.audio!),
+    temporary,
+    format,
+    signal,
+  );
+  await rename(temporary, output);
+  return output;
+}
+
+export function encodeSpeechAudio(
+  input: string,
+  output: string,
+  format: "wav" | "flac",
+  signal?: AbortSignal,
+) {
+  return mediaCommand(
     "ffmpeg",
     [
       "-nostdin",
@@ -489,7 +505,7 @@ export async function speechAudio(
       "-v",
       "error",
       "-i",
-      join(audioDir, meeting.audio!),
+      input,
       "-vn",
       "-map",
       "0:a:0",
@@ -507,12 +523,10 @@ export async function speechAudio(
       format === "flac" ? "flac" : "pcm_s16le",
       "-f",
       format,
-      temporary,
+      output,
     ],
     signal,
   );
-  await rename(temporary, output);
-  return output;
 }
 
 // FFmpeg writes 8-bit baseline JPEGs with three components. Use the SOF0

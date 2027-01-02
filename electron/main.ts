@@ -303,7 +303,7 @@ function openStore(resume = false) {
   ambient = new AmbientService(
     store,
     library,
-    () => ({ ambient: settings().ambient }),
+    settings,
     (command) => {
       if (nativeAmbient) return nativeAmbient.command(command.action);
       if (win && !win.isDestroyed())
@@ -311,6 +311,8 @@ function openStore(resume = false) {
     },
     localAsr,
     updateAmbientTray,
+    (audio, transcript, signal) =>
+      services.transcribeAmbient(audio, transcript, signal),
   );
   if (useNativeCapture())
     nativeAmbient = new NativeAmbient(ambient, () => {
@@ -1467,6 +1469,21 @@ app.whenReady().then(async () => {
               }
             writeFileSync(`${settingsPath()}.tmp`, JSON.stringify(r.settings));
             renameSync(`${settingsPath()}.tmp`, settingsPath());
+            if (
+              oldSettings.ambient?.remoteAsrUrl &&
+              (!r.settings.ambient?.enabled ||
+                !r.settings.ambient.consent ||
+                !r.settings.ambient.transcriptionEnabled ||
+                r.settings.ambient.remoteAsrUrl !==
+                  oldSettings.ambient.remoteAsrUrl ||
+                !r.settings.consent ||
+                r.settings.asrMode !== oldSettings.asrMode ||
+                r.settings.asrUrl !== oldSettings.asrUrl ||
+                r.settings.asrProtocol !== oldSettings.asrProtocol ||
+                r.settings.asrModel !== oldSettings.asrModel ||
+                r.asrKey !== undefined)
+            )
+              ambient.cancelRemoteTranscriptions();
             if (
               ambient.state().sessionId &&
               (!r.settings.ambient?.enabled || !r.settings.ambient.consent)

@@ -34,6 +34,8 @@ import {
 import { AmbientCandidateTracker } from "../shared/ambient-candidate";
 import type { Store } from "./store";
 import type { LocalAsrRunner } from "./local-asr";
+import type { Services } from "./services";
+import type { Settings } from "../shared/types";
 import { materializeAmbientAudio } from "./ambient-promotion";
 import { readActiveWindow, type ActiveWindow } from "./windows-active-window";
 
@@ -94,14 +96,24 @@ export class AmbientService {
   constructor(
     private store: Store,
     private library: () => string,
-    private settings: () => { ambient?: AmbientSettings },
+    private settings: () => Pick<
+      Settings,
+      "ambient" | "asrProtocol" | "asrModel"
+    >,
     private send: (command: {
       action: "start" | "stop" | "pause" | "resume";
       sessionId?: string;
     }) => void,
     private localAsr?: LocalAsrRunner,
     private statusChanged: () => void = () => {},
+    private remoteAsr?: Services["transcribeAmbient"],
   ) {}
+
+  private remoteQueue = new AbortController();
+  cancelRemoteTranscriptions() {
+    this.remoteQueue.abort(new Error("远程转写授权或配置已变更"));
+    this.remoteQueue = new AbortController();
+  }
 
   private meetingActive = false;
 
@@ -317,10 +329,22 @@ export class AmbientService {
 
   resumeTranscriptions() {
     const prefs = this.settings().ambient ?? ambientDefaults;
-    if (!prefs.transcriptionEnabled || !this.localAsr) return;
+    if (!prefs.transcriptionEnabled) return;
     const { missing, pending } = this.store.pendingAmbientAudio();
-    for (const clip of missing) void this.enqueueTranscript(clip);
+    // Never infer upload consent for historical clips or replay a restored backup.
+    if (!prefs.remoteAsrUrl)
+      for (const clip of missing) void this.enqueueTranscript(clip);
     for (const { transcript, clip } of pending) {
+      if (transcript.provider === "remote" || prefs.remoteAsrUrl) {
+        transcript.status = "failed";
+        transcript.error =
+          transcript.provider === "remote"
+            ? "远程转写已中断，请手动重试"
+            : "本地转写已停止，请切回本地后重试";
+        transcript.updatedAt = new Date().toISOString();
+        this.store.putAmbientTranscript(transcript);
+        continue;
+      }
       transcript.status = "queued";
       transcript.error = null;
       transcript.updatedAt = new Date().toISOString();
@@ -330,9 +354,15 @@ export class AmbientService {
   }
 
   private enqueueTranscript(clip: AmbientClip, existing?: AmbientTranscript) {
-    const prefs = this.settings().ambient ?? ambientDefaults;
-    if (!prefs.transcriptionEnabled || !this.localAsr) return;
+    const config = this.settings();
+    const prefs = config.ambient ?? ambientDefaults;
+    if (!prefs.transcriptionEnabled) return;
     if (existing?.status === "complete") return;
+    const remoteUrl = prefs.remoteAsrUrl;
+    const protocol = config.asrProtocol ?? "jobs";
+    const signal = remoteUrl
+      ? this.remoteQueue.signal
+      : new AbortController().signal;
     if (!existing && this.store.ambientTranscriptForClip(clip.id)) return;
     const transcript: AmbientTranscript = existing ?? {
       id: randomUUID(),
@@ -341,12 +371,17 @@ export class AmbientService {
       startedAt: clip.startedAt,
       endedAt: clip.endedAt,
       language: prefs.transcriptionLanguage,
-      provider: "cpu",
+      provider: remoteUrl ? "remote" : "cpu",
+      remoteUrl,
+      protocol: remoteUrl ? protocol : undefined,
       status: "queued",
       segments: [],
       text: "",
-      model:
-        prefs.transcriptionLanguage === "zh"
+      model: remoteUrl
+        ? protocol === "openai"
+          ? (config.asrModel?.trim() ?? "")
+          : "jobs"
+        : prefs.transcriptionLanguage === "zh"
           ? "qwen3-0.6b-int8"
           : "sensevoice-int8",
       error: null,
@@ -355,24 +390,34 @@ export class AmbientService {
     };
     this.store.putAmbientTranscript(transcript);
     const run = (this.transcriptionTail ?? Promise.resolve()).then(async () => {
-      if (!this.localAsr) return;
       transcript.status = "running";
       transcript.updatedAt = new Date().toISOString();
       this.store.putAmbientTranscript(transcript);
-      const controller = new AbortController();
       try {
-        const result = await this.localAsr.run({
-          audio: join(this.audioPath(clip.sessionId), clip.file),
-          language: transcript.language,
-          task: "transcribe",
-          keywords: [],
-          segments: [],
-          speakers: {},
-          signal: controller.signal,
-          progress: () => {},
-          ambient: true,
-        });
-        transcript.segments = result.segments as AmbientTranscript["segments"];
+        signal.throwIfAborted();
+        const audio = join(this.audioPath(clip.sessionId), clip.file);
+        if (transcript.provider === "remote") {
+          if (!this.remoteAsr) throw new Error("远程转写服务不可用");
+          transcript.segments = await this.remoteAsr(audio, transcript, signal);
+        } else {
+          if (this.settings().ambient?.remoteAsrUrl)
+            throw new Error("本地转写已停止，请切回本地后重试");
+          if (!this.localAsr)
+            throw new Error("本地转写组件不完整，请重新安装包含语音模型的版本");
+          const result = await this.localAsr.run({
+            audio,
+            language: transcript.language,
+            task: "transcribe",
+            keywords: [],
+            segments: [],
+            speakers: {},
+            signal,
+            progress: () => {},
+            ambient: true,
+          });
+          transcript.segments =
+            result.segments as AmbientTranscript["segments"];
+        }
         transcript.text = transcript.segments
           .map((segment) => segment.text)
           .filter(Boolean)
@@ -437,6 +482,15 @@ export class AmbientService {
       .ambientTranscripts()
       .find((item) => item.id === id);
     if (!transcript) throw new Error("环境转写不存在");
+    const prefs = this.settings().ambient;
+    if (
+      transcript.status !== "failed" ||
+      !prefs?.transcriptionEnabled ||
+      (transcript.provider === "remote"
+        ? !prefs.remoteAsrUrl || prefs.remoteAsrUrl !== transcript.remoteUrl
+        : !!prefs.remoteAsrUrl)
+    )
+      throw new Error("请先启用该片段原来的转写方式和服务");
     const clip = this.store
       .ambientClips()
       .find((item) => item.id === transcript.clipId);

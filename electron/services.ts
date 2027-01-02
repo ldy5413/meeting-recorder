@@ -11,6 +11,10 @@ import { orderedWork } from "./ordered-work";
 import { selectCandidates } from "./ask-search";
 import { indexMeetingTopics } from "./meeting-topics";
 import { openAsBlob } from "node:fs";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { setTimeout as wait } from "node:timers/promises";
+import type { AmbientTranscript } from "../shared/ambient";
 import { join } from "node:path";
 import {
   frameDirectory,
@@ -19,6 +23,7 @@ import {
   frameImage,
   probeVideo,
   speechAudio,
+  encodeSpeechAudio,
   videoAudio,
 } from "./video";
 import {
@@ -1012,17 +1017,96 @@ export class Services {
       }
     }
   }
-  private checkAsrUrl(j: Job) {
+  private checkAsrUrl(j: { remoteUrl?: string }) {
     if (
       !j.remoteUrl ||
       endpoint(j.remoteUrl, "") !== endpoint(this.config().asrUrl, "")
     )
       throw new Error("转录服务地址已改变，请新建任务");
   }
-  private asrHeaders(j: Job) {
+  private asrHeaders(j: { remoteUrl?: string }) {
     this.checkAsrUrl(j);
     const key = this.secret("asrKey");
     return { Authorization: key ? `Bearer ${key}` : "" };
+  }
+  async transcribeAmbient(
+    audio: string,
+    t: AmbientTranscript,
+    cancellation: AbortSignal,
+  ) {
+    const remoteUrl = t.remoteUrl;
+    if (!remoteUrl || t.provider !== "remote")
+      throw new Error("环境转写未授权");
+    const signal = AbortSignal.any([cancellation, AbortSignal.timeout(120000)]);
+    const headers = () => {
+      signal.throwIfAborted();
+      const c = this.config();
+      const a = c.ambient;
+      if (
+        !a?.enabled ||
+        !a.consent ||
+        !a.transcriptionEnabled ||
+        a.remoteAsrUrl !== remoteUrl ||
+        !c.consent ||
+        c.asrMode !== "remote" ||
+        (c.asrProtocol ?? "jobs") !== t.protocol ||
+        (t.protocol === "openai" &&
+          (!t.model || t.model !== c.asrModel?.trim()))
+      )
+        throw new Error("请在全天工作记录中确认远程转写授权和服务配置");
+      return this.asrHeaders(t);
+    };
+    headers();
+    // A short clip needs no persistent speech cache or meeting context.
+    const dir = await mkdtemp(join(tmpdir(), "ambient-asr-"));
+    let file: Blob;
+    try {
+      const output = join(dir, "clip.flac");
+      await encodeSpeechAudio(audio, output, "flac", signal);
+      file = new Blob([await readFile(output)], { type: "audio/flac" });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+    if (t.protocol === "openai") {
+      const result = await this.sendOpenAiAudio({
+        remoteUrl,
+        model: t.model,
+        language: t.language,
+        file,
+        id: t.id,
+        signal,
+        requestOptions: () => ({ headers: headers(), redirect: "error" }),
+      });
+      return result.segments;
+    }
+    const form = new FormData();
+    form.append("audio", file, `${t.id}.flac`);
+    const request = async (path: string, body?: FormData) => {
+      const response = await fetch(endpoint(remoteUrl, path), {
+        method: body ? "POST" : "GET",
+        body,
+        signal,
+        redirect: "error",
+        headers: body ? { ...headers(), "Idempotency-Key": t.id } : headers(),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error(`转录服务 HTTP ${response.status}`);
+      }
+      return response.json();
+    };
+    const id = z
+      .string()
+      .uuid()
+      .parse((await request("jobs", form)).id);
+    for (;;) {
+      const result = await request(`jobs/${id}`);
+      if (result.status === "complete")
+        return z.array(SegmentSchema).parse(result.segments);
+      if (result.status === "failed" || result.status === "cancelled")
+        throw new Error("远程任务未完成");
+      await wait(2000, undefined, { signal });
+    }
   }
   /** OpenAI 兼容协议：单次同步请求整场录音，映射 diarized_json 到应用分段。 */
   private async openAiTranscribe(
@@ -1046,19 +1130,51 @@ export class Services {
     signal.throwIfAborted();
     j.step = "转录中（OpenAI 兼容服务）";
     save();
+    return this.sendOpenAiAudio({
+      remoteUrl: j.remoteUrl,
+      model,
+      language: j.transcription?.language ?? "zh",
+      keywords,
+      file: await openAsBlob(audioFile, { type: "audio/flac" }),
+      id: m.id,
+      signal,
+      requestOptions: () => ({ headers: this.asrHeaders(j) }),
+      onRetry: () => {
+        j.step = "转录服务忙，等待重试";
+        save();
+      },
+    });
+  }
+  private async sendOpenAiAudio({
+    remoteUrl,
+    model,
+    language,
+    keywords = [],
+    file,
+    id,
+    signal,
+    requestOptions,
+    onRetry,
+  }: {
+    remoteUrl: string;
+    model: string;
+    language: string;
+    keywords?: string[];
+    file: Blob;
+    id: string;
+    signal: AbortSignal;
+    requestOptions: () => Pick<RequestInit, "headers" | "redirect">;
+    onRetry?: () => void;
+  }) {
     const form = new FormData();
     form.append("model", model);
-    form.append("language", j.transcription?.language ?? "zh");
+    form.append("language", language);
     form.append("response_format", "diarized_json");
     // 热词只传关键词，不传会议背景；与内置模型评估口径一致。
     if (keywords.length)
       form.append("prompt", keywords.join(" ").slice(0, 2000));
-    form.append(
-      "file",
-      await openAsBlob(audioFile, { type: "audio/flac" }),
-      `${m.id}.flac`,
-    );
-    const url = endpoint(j.remoteUrl, "v1/audio/transcriptions");
+    form.append("file", file, `${id}.flac`);
+    const url = endpoint(remoteUrl, "v1/audio/transcriptions");
     const request = {
       method: "POST",
       body: form,
@@ -1073,7 +1189,7 @@ export class Services {
           () =>
             fetch(url, {
               ...request,
-              headers: this.asrHeaders(j),
+              ...requestOptions(),
               signal: AbortSignal.any([
                 signal,
                 AbortSignal.timeout(OPENAI_ASR_TIMEOUT_MS),
@@ -1092,7 +1208,7 @@ export class Services {
           (e as { cause?: { code?: string } }).cause?.code ||
           (e instanceof Error ? e.message : "网络错误");
         throw new Error(
-          `无法连接转录服务 ${j.remoteUrl}（${cause}）。请检查设置中的转录服务 URL 与网络后重试。录音已保存在本机。`,
+          `无法连接转录服务 ${remoteUrl}（${cause}）。请检查设置中的转录服务 URL 与网络后重试。录音已保存在本机。`,
         );
       }
       if (res.ok) {
@@ -1135,19 +1251,8 @@ export class Services {
         );
       }
       attempt++;
-      j.step = "转录服务忙，等待重试";
-      save();
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(resolve, delay);
-        signal.addEventListener(
-          "abort",
-          () => {
-            clearTimeout(timer);
-            reject(new Error("任务已取消"));
-          },
-          { once: true },
-        );
-      });
+      onRetry?.();
+      await wait(delay, undefined, { signal });
       signal.throwIfAborted();
     }
   }

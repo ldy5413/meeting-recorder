@@ -7,6 +7,56 @@ import {
   type AmbientTimelineData,
 } from "../../shared/ambient";
 
+test("remote meeting settings alone never opt ambient audio into uploads", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ambient-opt-in-"));
+  const asrUrl = "http://127.0.0.1:8105";
+  writeFileSync(
+    join(root, "settings.json"),
+    JSON.stringify({
+      uiLanguage: "zh-CN",
+      asrMode: "remote",
+      asrProtocol: "openai",
+      asrModel: "test-model",
+      asrUrl,
+      consent: true,
+      ambient: { transcriptionEnabled: true },
+    }),
+  );
+  const app = await electron.launch({
+    args: ["."],
+    env: { ...process.env, MEETING_DATA_DIR: root },
+  });
+  try {
+    const page = await app.firstWindow();
+    await page.getByRole("button", { name: "全天工作台" }).click();
+    await page.getByRole("button", { name: "采集设置" }).click();
+    const upload = page.getByRole("checkbox", {
+      name: /自动上传到远程转写服务/,
+    });
+    await expect(upload).not.toBeChecked();
+    await expect(page.locator(".ambient-settings")).toContainText(asrUrl);
+    const target = () =>
+      page.evaluate(
+        async () =>
+          (await window.meeting.invoke({ op: "state" })).settings.ambient
+            ?.remoteAsrUrl,
+      );
+    await upload.check();
+    await expect.poll(target).toBe(asrUrl);
+    await expect(page.locator(".ambient-settings")).toContainText(
+      "转写方式 · 外部转写服务",
+    );
+    await expect(page.getByText("高级选项 · 转写处理器")).toHaveCount(0);
+    await upload.uncheck();
+    await expect.poll(target).toBeUndefined();
+    await expect(page.locator(".ambient-settings")).toContainText(
+      "内置本地转写 (CPU)",
+    );
+  } finally {
+    await app.close();
+  }
+});
+
 test("idle, exclusion, lock and sleep release ambient inputs and respect manual pause", async () => {
   test.skip(process.platform !== "win32", "Ambient capture requires Windows");
   const root = mkdtempSync(join(tmpdir(), "meeting-ambient-e2e-"));

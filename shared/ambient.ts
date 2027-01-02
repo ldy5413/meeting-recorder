@@ -47,6 +47,8 @@ export const AmbientSettingsSchema = z.object({
   transcriptionEnabled: z.boolean().default(false),
   transcriptionLanguage: z.enum(["zh", "en"]).default("zh"),
   transcriptionProvider: z.enum(["auto", "cpu"]).default("auto"),
+  // Opt-in is specific to this destination. Older settings stay local.
+  remoteAsrUrl: z.string().url().optional(),
 });
 export type AmbientSettings = z.infer<typeof AmbientSettingsSchema>;
 
@@ -94,7 +96,9 @@ export interface AmbientTranscript {
   startedAt: string;
   endedAt: string;
   language: "zh" | "en";
-  provider: "cpu" | "gpu";
+  provider: "cpu" | "gpu" | "remote";
+  remoteUrl?: string;
+  protocol?: "openai" | "jobs";
   status: AmbientTranscriptStatus;
   segments: Array<{
     id: string;
